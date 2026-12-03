@@ -7,6 +7,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Trace", targets: ["Trace"]),
+        .executable(name: "trace-cli", targets: ["TraceCLI"]),
         .library(name: "TraceCore", targets: ["TraceCore"]),
     ],
     dependencies: [
@@ -21,6 +22,11 @@ let package = Package(
         // The macOS app: capture, SwiftUI views, menu bar.
         .executableTarget(
             name: "Trace",
+            dependencies: ["TraceCore"]
+        ),
+        // The `trace` command-line tool, shipped inside the app. Read-only.
+        .executableTarget(
+            name: "TraceCLI",
             dependencies: ["TraceCore"]
         ),
         .testTarget(

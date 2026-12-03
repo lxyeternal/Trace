@@ -22,6 +22,7 @@ ZIP="dist/Trace-$VERSION.zip"
 UNIVERSAL=1 CODESIGN_IDENTITY="${DEVELOPER_ID:--}" scripts/bundle.sh release
 if [ -n "${DEVELOPER_ID:-}" ]; then
   # Notarization needs a secure timestamp, which the everyday build skips.
+  codesign --force --options runtime --timestamp --identifier dev.trace.Trace.cli --sign "$DEVELOPER_ID" "$APP/Contents/Helpers/trace"
   codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID" "$APP"
 fi
 

@@ -1,6 +1,14 @@
 import Foundation
 import GRDB
 
+/// Why a database could not be opened for reading.
+public enum StoreError: Error, Equatable {
+    /// There is no database at this path.
+    case missing(String)
+    /// The database was written by an older Trace and has not been updated yet.
+    case outdated
+}
+
 /// Local SQLite storage for events, tags and rules.
 public final class EventStore: @unchecked Sendable {
     private let db: DatabaseQueue
@@ -17,7 +25,25 @@ public final class EventStore: @unchecked Sendable {
         try migrate()
     }
 
+    /// Opens an existing database for reading only: nothing is created,
+    /// migrated or written, so it is safe beside a running Trace.
+    public init(readingAt path: String) throws {
+        guard FileManager.default.fileExists(atPath: path) else { throw StoreError.missing(path) }
+        var configuration = Configuration()
+        configuration.readonly = true
+        // Trace writes every couple of seconds; wait for it instead of failing.
+        configuration.busyMode = .timeout(5)
+        db = try DatabaseQueue(path: path, configuration: configuration)
+        guard try db.read({ try Self.migrator.hasCompletedMigrations($0) }) else { throw StoreError.outdated }
+    }
+
     private func migrate() throws {
+        try Self.migrator.migrate(db)
+        try seedPresetsIfNeeded()
+        try addNewPresetRules()
+    }
+
+    private static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
             try db.create(table: "event") { t in
@@ -112,9 +138,7 @@ public final class EventStore: @unchecked Sendable {
                 t.column("device", .text).notNull().defaults(to: "")
             }
         }
-        try migrator.migrate(db)
-        try seedPresetsIfNeeded()
-        try addNewPresetRules()
+        return migrator
     }
 
     // MARK: Events

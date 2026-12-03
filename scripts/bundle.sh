@@ -23,11 +23,14 @@ APP="build/Trace.app"
 ARCHS=()
 if [ "${UNIVERSAL:-0}" = "1" ]; then ARCHS=(--arch arm64 --arch x86_64); fi
 swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"}
-BIN="$(swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/Trace"
+BIN_DIR="$(swift build -c "$CONFIG" ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/Trace"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
+cp "$BIN_DIR/Trace" "$APP/Contents/MacOS/Trace"
+# The command-line tool. It cannot sit beside the app's own binary: on a
+# file system that ignores case, "trace" and "Trace" are the same name.
+cp "$BIN_DIR/trace-cli" "$APP/Contents/Helpers/trace"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
@@ -35,5 +38,7 @@ cp -R Resources/*.lproj "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/en.lproj"
 
 # The hardened runtime is required for notarization and harmless otherwise.
+# Inside out: the tool first, then the app that contains it.
+codesign --force --options runtime --timestamp=none --identifier dev.trace.Trace.cli --sign "$IDENTITY" "$APP/Contents/Helpers/trace"
 codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
 echo "Built $APP"

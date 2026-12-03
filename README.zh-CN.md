@@ -17,6 +17,7 @@
   <a href="#功能">功能</a> ·
   <a href="#隐私">隐私</a> ·
   <a href="#安装">安装</a> ·
+  <a href="#命令行">命令行</a> ·
   <a href="#从源码构建">从源码构建</a>
 </p>
 
@@ -115,6 +116,58 @@ Trace 根据文件所在的文件夹判断它属于哪个项目（git 仓库、S
 
 发布的安装包使用 Developer ID 证书签名，并经过 Apple 公证，打开时不会出现安全警告。
 
+## 命令行
+
+Trace.app 里带有一个小工具 `trace`，可以在终端里或者用脚本查询你的记录。它只读取数据：不能修改或删除任何东西，Trace 运行时也可以用。
+
+先把它链接到 `PATH` 里的某个文件夹，只需要做一次：
+
+```bash
+sudo mkdir -p /usr/local/bin
+```
+
+```bash
+sudo ln -sf /Applications/Trace.app/Contents/Helpers/trace /usr/local/bin/trace
+```
+
+| 命令 | 输出什么 |
+|---|---|
+| `trace report` | 总时长，以及按标签、日期、应用、项目、网站和文件汇总的时长。 |
+| `trace events` | 每一条记录，一行一条。加 `--csv` 得到和应用里导出一样的文件。 |
+| `trace sessions` | 你手动开始的时段。 |
+| `trace tags` | 你的标签，以及它们的规则和目标。 |
+
+不写时间范围就是今天。可以写 `yesterday`、`week`、`month`、`year`，某一天（如 `2026-12-03`），或者 `--from 2026-12-01 --to 2026-12-03`。`--tag`、`--app` 和 `--project` 用来只看某个标签、某个应用或某个项目。`trace help` 列出全部用法。
+
+```bash
+trace report week
+```
+
+```bash
+trace report month --project Trace --json
+```
+
+```bash
+trace events yesterday --tag Study --csv > study.csv
+```
+
+加上 `--json` 得到给程序读的输出。时长是整数秒，时间带有这台 Mac 的时区。顶层的 `schema` 只有在已有字段的含义改变时才会增加，所以脚本可以放心依赖它读取的字段；新字段随时可能增加。内置标签在这里用英文名称，每个内置标签还有一个 `key`（`dev`、`study` 等），改名后也不会变。
+
+```json
+{
+  "schema" : 1,
+  "from" : "2026-12-03",
+  "to" : "2026-12-03",
+  "total_seconds" : 5400,
+  "tags" : [{ "name" : "Development", "key" : "dev", "seconds" : 3600 }],
+  "apps" : [{ "name" : "Xcode", "bundle_id" : "com.apple.dt.Xcode", "tag" : "Development", "seconds" : 3600 }],
+  "projects" : [{ "name" : "Trace", "seconds" : 3600 }],
+  "sites" : [{ "host" : "example.org", "seconds" : 1800 }],
+  "files" : [{ "path" : "/Users/me/Trace/Store.swift", "seconds" : 3600 }],
+  "days" : [{ "date" : "2026-12-03", "total_seconds" : 5400, "tags" : [] }]
+}
+```
+
 ## 从源码构建
 
 需要 Xcode 16 或更高版本。
@@ -146,6 +199,7 @@ open build/Trace.app
 | 标签 | `Sources/TraceCore/Tagging.swift` | 规则可以匹配应用、应用类别、文件路径、网址或窗口标题。对单条记录手动加减的标签优先于规则。 |
 | 同步 | `Sources/TraceCore/SyncEngine.swift` | 每台 Mac 在同步文件夹里自己的子目录下按天写文件，并读取其他 Mac 的文件，所以两台 Mac 不会修改同一个文件。标签和规则以最近一次修改为准。 |
 | 分析 | `Sources/TraceCore/Analyzer.swift`、`Insights.swift` | 每日汇总、时段划分、层级汇总、轨迹、专注度、项目、报告、回顾和 CSV 导出。 |
+| 命令行 | `Sources/TraceCore/CommandLineTool.swift`、`Sources/TraceCLI` | `trace` 工具。以只读方式打开数据库，用和应用相同的分析逻辑回答。 |
 | 界面 | `Sources/Trace/Views` | SwiftUI。颜色和通用控件在 `Theme.swift` 里。 |
 
 `TraceCore` 不包含界面，有单元测试覆盖；应用部分在它之上加入采集和界面。

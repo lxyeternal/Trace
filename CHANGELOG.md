@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Command line**: Trace.app now contains `trace`, a read-only tool for a terminal or a script. `trace report`, `trace events`, `trace sessions` and `trace tags` answer for today or any period, as text, JSON or CSV, and can be narrowed to a tag, an app or a project. See the README for how to link it into your `PATH`.
+
 ## 0.4.2
 
 - **Fixed**: after midnight, the menu bar and the main window went on showing the day before as today, with a total that no longer moved, until Trace was restarted. Trace now moves on to the new day by itself. Nothing was lost: the time was always recorded under the right day.

@@ -17,6 +17,7 @@
   <a href="#features">Features</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#install">Install</a> ·
+  <a href="#command-line">Command line</a> ·
   <a href="#build-from-source">Build from source</a>
 </p>
 
@@ -115,6 +116,58 @@ Requires macOS 14 or later, on Apple silicon or Intel.
 
 Releases are signed with a Developer ID certificate and notarized by Apple, so they open without a security warning.
 
+## Command line
+
+Trace.app contains a small tool, `trace`, that answers questions about your records in a terminal or for a script. It only reads: it cannot change or delete anything, and it works while Trace is running.
+
+Link it into a folder on your `PATH` once:
+
+```bash
+sudo mkdir -p /usr/local/bin
+```
+
+```bash
+sudo ln -sf /Applications/Trace.app/Contents/Helpers/trace /usr/local/bin/trace
+```
+
+| Command | What it prints |
+|---|---|
+| `trace report` | Total time, then time per tag, day, app, project, site and file. |
+| `trace events` | Every record, one per line. `--csv` gives the same file as the app's export. |
+| `trace sessions` | The sessions you started by hand. |
+| `trace tags` | Your tags with their rules and goals. |
+
+A command is about today unless you name a period: `yesterday`, `week`, `month`, `year`, a day such as `2026-12-03`, or `--from 2026-12-01 --to 2026-12-03`. `--tag`, `--app` and `--project` narrow a report or a list of records down. `trace help` lists everything.
+
+```bash
+trace report week
+```
+
+```bash
+trace report month --project Trace --json
+```
+
+```bash
+trace events yesterday --tag Study --csv > study.csv
+```
+
+Add `--json` for output meant for a program. Durations are whole seconds and times carry this Mac's time zone. The top-level `schema` number goes up only when the meaning of an existing field changes, so a script can rely on the fields it reads; new fields may appear at any time. Built-in tags are named in English, and each has a `key` (`dev`, `study`, …) that stays the same if you rename it.
+
+```json
+{
+  "schema" : 1,
+  "from" : "2026-12-03",
+  "to" : "2026-12-03",
+  "total_seconds" : 5400,
+  "tags" : [{ "name" : "Development", "key" : "dev", "seconds" : 3600 }],
+  "apps" : [{ "name" : "Xcode", "bundle_id" : "com.apple.dt.Xcode", "tag" : "Development", "seconds" : 3600 }],
+  "projects" : [{ "name" : "Trace", "seconds" : 3600 }],
+  "sites" : [{ "host" : "example.org", "seconds" : 1800 }],
+  "files" : [{ "path" : "/Users/me/Trace/Store.swift", "seconds" : 3600 }],
+  "days" : [{ "date" : "2026-12-03", "total_seconds" : 5400, "tags" : [] }]
+}
+```
+
 ## Build from source
 
 Needs Xcode 16 or later.
@@ -146,6 +199,7 @@ Useful commands:
 | Tagging | `Sources/TraceCore/Tagging.swift` | Rules match on app, app category, file path, URL or window title. Tags added or removed by hand on a single record override the rules. |
 | Sync | `Sources/TraceCore/SyncEngine.swift` | Each Mac writes one file per day into its own subfolder of the sync folder and reads the other Macs' files, so two Macs never edit the same file. For tags and rules the most recent edit wins. |
 | Analysis | `Sources/TraceCore/Analyzer.swift`, `Insights.swift` | Day summary, sessions, the drill-down outline, lanes, focus, projects, reports, reviews and CSV export. |
+| Command line | `Sources/TraceCore/CommandLineTool.swift`, `Sources/TraceCLI` | The `trace` tool. It opens the database read-only and answers with the same analysis the app uses. |
 | Interface | `Sources/Trace/Views` | SwiftUI. Colours and shared controls live in `Theme.swift`. |
 
 `TraceCore` has no user interface and is covered by unit tests; the app target adds capture and the interface on top of it.

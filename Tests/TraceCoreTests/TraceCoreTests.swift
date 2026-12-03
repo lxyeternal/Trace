@@ -873,4 +873,134 @@ final class TraceCoreTests: XCTestCase {
         try store.renameTag(id: tag, to: "  Calls ")
         XCTAssertEqual(try store.tags().first { $0.id == tag }?.name, "Calls")
     }
+
+    // MARK: Command-line tool
+
+    /// A store with a morning in Xcode and a visit to a site, in UTC, on 2027-01-15.
+    private func toolFixture() throws -> (store: EventStore, calendar: Calendar, now: Date) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let day = calendar.date(from: DateComponents(year: 2027, month: 1, day: 15))!
+        let store = try EventStore()
+        try store.insert([
+            ActivityEvent(sample: xcode("Store.swift"), start: day + 9 * 3600, end: day + 10 * 3600),
+            ActivityEvent(sample: Sample(bundleID: "com.apple.Safari", appName: "Safari", title: "News",
+                                         url: "https://www.example.org/news"),
+                          start: day + 10 * 3600, end: day + 10 * 3600 + 1800),
+            // The day before, to tell periods apart.
+            ActivityEvent(sample: xcode("Old.swift"), start: day - 3600, end: day - 1800),
+        ])
+        return (store, calendar, day + 12 * 3600)
+    }
+
+    private func tool(_ arguments: String...) throws -> String {
+        let fixture = try toolFixture()
+        return try CommandLineTool.run(arguments, now: fixture.now, calendar: fixture.calendar,
+                                       projects: ProjectResolver(home: "/Users/me", exists: { ["/Users/me/Trace", "/Users/me/Trace/.git"].contains($0) })) { _ in fixture.store }
+    }
+
+    private func json(_ text: String) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    }
+
+    func testToolReportsTodayAsJSON() throws {
+        let report = try json(try tool("report", "--json"))
+        XCTAssertEqual(report["schema"] as? Int, 1)
+        XCTAssertEqual(report["from"] as? String, "2027-01-15")
+        XCTAssertEqual(report["to"] as? String, "2027-01-15")
+        XCTAssertEqual(report["total_seconds"] as? Int, 5400)
+        let tags = try XCTUnwrap(report["tags"] as? [[String: Any]])
+        XCTAssertEqual(tags.first?["key"] as? String, "dev")
+        XCTAssertEqual(tags.first?["seconds"] as? Int, 3600)
+        let sites = try XCTUnwrap(report["sites"] as? [[String: Any]])
+        XCTAssertEqual(sites.first?["host"] as? String, "example.org")
+        let files = try XCTUnwrap(report["files"] as? [[String: Any]])
+        XCTAssertEqual(files.first?["path"] as? String, "/Users/me/Trace/Store.swift")
+    }
+
+    func testToolPeriodsAndFilters() throws {
+        XCTAssertEqual(try json(try tool("report", "yesterday", "--json"))["total_seconds"] as? Int, 1800)
+        XCTAssertEqual(try json(try tool("report", "2027-01-14", "--json"))["total_seconds"] as? Int, 1800)
+        let both = try json(try tool("report", "--from", "2027-01-14", "--json"))
+        XCTAssertEqual(both["total_seconds"] as? Int, 7200)
+        XCTAssertEqual((both["days"] as? [[String: Any]])?.count, 2)
+        // A week never reaches past today.
+        XCTAssertEqual(try json(try tool("report", "week", "--json"))["to"] as? String, "2027-01-15")
+
+        XCTAssertEqual(try json(try tool("report", "--app", "safari", "--json"))["total_seconds"] as? Int, 1800)
+        XCTAssertEqual(try json(try tool("report", "--tag", "Development", "--json"))["total_seconds"] as? Int, 3600)
+        XCTAssertEqual(try json(try tool("report", "--tag", "dev", "--json"))["total_seconds"] as? Int, 3600)
+        XCTAssertEqual(try json(try tool("report", "--project", "trace", "--json"))["total_seconds"] as? Int, 3600)
+        XCTAssertEqual((try json(try tool("report", "--limit", "1", "--json"))["apps"] as? [Any])?.count, 1)
+    }
+
+    func testToolListsEventsSessionsAndTags() throws {
+        let events = try XCTUnwrap(try json(try tool("events", "--json"))["events"] as? [[String: Any]])
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events[0]["start"] as? String, "2027-01-15T09:00:00Z")
+        XCTAssertEqual(events[0]["tags"] as? [String], ["Development"])
+        XCTAssertTrue(events[1]["path"] is NSNull)
+        XCTAssertEqual(try tool("events", "--csv").split(separator: "\n").count, 3)
+        XCTAssertEqual((try json(try tool("events", "--limit", "1", "--json"))["events"] as? [Any])?.count, 1)
+
+        let fixture = try toolFixture()
+        let study = try XCTUnwrap(try fixture.store.tags().first { $0.key == "study" }?.id)
+        _ = try fixture.store.startSession(tagID: study, targetMinutes: 50, at: fixture.now - 600)
+        let text = try CommandLineTool.run(["sessions", "--json"], now: fixture.now, calendar: fixture.calendar) { _ in fixture.store }
+        let session = try XCTUnwrap((try json(text)["sessions"] as? [[String: Any]])?.first)
+        XCTAssertEqual(session["key"] as? String, "study")
+        XCTAssertEqual(session["seconds"] as? Int, 600)
+        XCTAssertEqual(session["running"] as? Bool, true)
+        XCTAssertTrue(session["end"] is NSNull)
+
+        let tags = try XCTUnwrap(try json(try tool("tags", "--json"))["tags"] as? [[String: Any]])
+        XCTAssertEqual(tags.first?["key"] as? String, "dev")
+        XCTAssertFalse((tags.first?["rules"] as? [Any] ?? []).isEmpty)
+    }
+
+    func testToolPrintsTextAndRejectsMistakes() throws {
+        let text = try tool("report")
+        XCTAssertTrue(text.hasPrefix("2027-01-15  Fri\nTotal  1h 30m\n"))
+        XCTAssertTrue(text.contains("  Development   1h 00m   67%"))
+        XCTAssertTrue(try tool("report", "2027-01-10").contains("Nothing was recorded."))
+        XCTAssertTrue(try tool().hasPrefix("trace: read what Trace has recorded."))
+
+        func failure(_ arguments: String...) -> CommandLineTool.Failure? {
+            do {
+                let fixture = try toolFixture()
+                _ = try CommandLineTool.run(arguments, now: fixture.now, calendar: fixture.calendar) { _ in fixture.store }
+                return nil
+            } catch { return error as? CommandLineTool.Failure }
+        }
+        XCTAssertEqual(failure("erase")?.isUsage, true)
+        XCTAssertEqual(failure("report", "--nope")?.isUsage, true)
+        XCTAssertEqual(failure("report", "2027-02-30")?.isUsage, true)
+        XCTAssertEqual(failure("report", "2027-03-01")?.isUsage, true)
+        XCTAssertEqual(failure("report", "week", "--from", "2027-01-01")?.isUsage, true)
+        XCTAssertEqual(failure("tags", "--csv")?.isUsage, true)
+        XCTAssertEqual(failure("report", "--tag", "Nope")?.isUsage, false)
+    }
+
+    func testReadOnlyStoreNeverWrites() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("trace.sqlite").path
+
+        XCTAssertThrowsError(try EventStore(readingAt: path)) { XCTAssertEqual($0 as? StoreError, .missing(path)) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path), "reading must not create a database")
+
+        try EventStore(path: path).heartbeat(xcode("A.swift"), at: t0)
+        let reader = try EventStore(readingAt: path)
+        XCTAssertEqual(try reader.eventCount(), 1)
+        XCTAssertThrowsError(try reader.heartbeat(xcode("B.swift"), at: t0 + 60))
+        XCTAssertThrowsError(try reader.deleteAllEvents())
+        XCTAssertEqual(try EventStore(path: path).eventCount(), 1)
+    }
+
+    func testColumnsCountWideCharactersTwice() {
+        XCTAssertEqual(Output.width("开会"), 4)
+        XCTAssertEqual(Output.pad("开会", to: 6), "开会  ")
+        XCTAssertEqual(Output.fit("/a/very/long/path/file.txt", to: 9), "…file.txt")
+    }
 }
