@@ -11,13 +11,26 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 enum Pane: String, CaseIterable, Identifiable {
-    case overview, timeline, focus, reports, tags, rules
+    case overview, timeline, calendar, focus, reports, tags, rules
     var id: String { rawValue }
 }
 
 enum TimelineMode: String, CaseIterable, Identifiable {
     case gantt, byTag, byApp, byProject, records
     var id: String { rawValue }
+}
+
+enum CalendarMode: String, CaseIterable, Identifiable {
+    case day, week, month, year
+    var id: String { rawValue }
+    var component: Calendar.Component {
+        switch self {
+        case .day: return .day
+        case .week: return .weekOfYear
+        case .month: return .month
+        case .year: return .year
+        }
+    }
 }
 
 enum ReportPeriod: String, CaseIterable, Identifiable {
@@ -127,6 +140,31 @@ final class AppModel: ObservableObject {
     @Published var anySoundMeansPresent: Bool {
         didSet { UserDefaults.standard.set(anySoundMeansPresent, forKey: "anySoundMeansPresent"); watcher.anySoundMeansPresent = anySoundMeansPresent }
     }
+    /// Whether the day's calendar events are shown beside the lanes.
+    @Published private(set) var showsCalendar: Bool
+    /// The user or the system said no to reading calendars.
+    @Published private(set) var calendarDenied = false
+    /// What the calendar holds for the displayed day; empty unless shown.
+    @Published private(set) var schedule = Schedule()
+    /// The same day's events as they were read.
+    private var calendarEntries: [CalendarEntry] = []
+    /// How much the Calendar page shows at once.
+    @Published var calendarMode: CalendarMode {
+        didSet { UserDefaults.standard.set(calendarMode.rawValue, forKey: "calendarMode") }
+    }
+    /// A day inside what the Calendar page shows. Unlike `day` it may lie ahead.
+    @Published var calendarDate = Calendar.current.startOfDay(for: Date())
+    /// What the Calendar page worked out, kept for a minute: a year of
+    /// records is too much to go through on every refresh.
+    private var calendarMemo: [String: (at: Date, value: Any)] = [:]
+    private var calendarMemoStamp = ""
+    /// Recorded time per day, kept by month.
+    private var monthTotals: [Date: (stamp: String, at: Date, days: [Date: DayTotal])] = [:]
+    private var monthsLoading: Set<Date> = []
+    /// Bumped when records of other days may have arrived or calendars changed.
+    private var calendarEpoch = 0
+    private let calendarReader = CalendarReader()
+    private var calendarReload: DispatchWorkItem?
     /// Whether time away is taken out of a running session.
     @Published var pausesSessionsWhenAway: Bool {
         didSet { UserDefaults.standard.set(pausesSessionsWhenAway, forKey: "sessionAbsence") }
@@ -185,6 +223,8 @@ final class AppModel: ObservableObject {
         captureOpenApps = defaults.bool(forKey: "captureOpenApps")
         anySoundMeansPresent = defaults.bool(forKey: "anySoundMeansPresent")
         pausesSessionsWhenAway = defaults.bool(forKey: "sessionAbsence")
+        showsCalendar = defaults.bool(forKey: "showsCalendar")
+        calendarMode = CalendarMode(rawValue: defaults.string(forKey: "calendarMode") ?? "") ?? .day
         excludedApps = defaults.stringArray(forKey: "excludedApps") ?? []
         if let id = defaults.string(forKey: "deviceID") {
             deviceID = id
@@ -265,6 +305,7 @@ final class AppModel: ObservableObject {
             }
         }
         devices = (try? store.devices()) ?? []
+        watchCalendar()
         reload()
         if !demo {
             watcher.start()
@@ -353,6 +394,15 @@ final class AppModel: ObservableObject {
         background = ((try? store.background(from: interval.start, to: interval.end)) ?? [])
             .filter { deviceFilter == nil || $0.device == deviceFilter }
         focus = Analyzer.focus(events, in: interval, tagger: tagger)
+        if isDemo {
+            calendarEntries = DemoData.schedule(dayStarting: interval.start)
+        } else if showsCalendar {
+            calendarDenied = !calendarReader.hasAccess
+            calendarEntries = calendarReader.entries(in: interval)
+        } else {
+            calendarEntries = []
+        }
+        schedule = Analyzer.schedule(calendarEntries, in: interval)
         goals = (try? store.goals()) ?? []
         reloadStreaks()
         if let before = Calendar.current.date(byAdding: .day, value: -1, to: day) {
@@ -832,6 +882,7 @@ final class AppModel: ObservableObject {
                     self.syncError = nil
                     self.devices = (try? store.devices()) ?? []
                     if result.appliedTagging { self.revision += 1 }
+                    if result.importedDays > 0 { self.calendarEpoch += 1 }
                     if result.importedDays > 0 || result.appliedTagging { self.reload() }
                 case .failure(let error):
                     self.syncError = error.localizedDescription
@@ -847,6 +898,183 @@ final class AppModel: ObservableObject {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// Whether the calendar is on screen: switched on, or made up for the demo.
+    var hasCalendar: Bool { isDemo || showsCalendar }
+
+    // MARK: Calendar page
+
+    /// The day, week, month or year around `calendarDate`.
+    var calendarInterval: DateInterval {
+        Calendar.current.dateInterval(of: calendarMode.component, for: calendarDate)
+            ?? DateInterval(start: calendarDate, duration: 86_400)
+    }
+
+    var calendarShowsNow: Bool { calendarInterval.contains(Date()) }
+
+    func shiftCalendar(_ delta: Int) {
+        guard let next = Calendar.current.date(byAdding: calendarMode.component, value: delta, to: calendarDate) else { return }
+        calendarDate = Calendar.current.startOfDay(for: next)
+    }
+
+    func calendarGoToToday() {
+        calendarDate = Calendar.current.startOfDay(for: Date())
+    }
+
+    /// Opens one day on the Calendar page.
+    func showCalendar(day: Date, mode: CalendarMode = .day) {
+        calendarDate = Calendar.current.startOfDay(for: day)
+        calendarMode = mode
+    }
+
+    /// Changes when what the Calendar page worked out no longer holds.
+    private var calendarStamp: String { "\(revision)-\(calendarEpoch)-\(deviceFilter ?? "*")-\(showsCalendar)" }
+
+    /// Keeps a result for `life` seconds, or until tags, rules or the Mac shown change.
+    private func calendarRemembered<T>(_ key: String, life: TimeInterval, _ make: () -> T) -> T {
+        let stamp = calendarStamp
+        if stamp != calendarMemoStamp {
+            calendarMemo.removeAll()
+            calendarMemoStamp = stamp
+        }
+        if let known = calendarMemo[key], Date().timeIntervalSince(known.at) < life, let value = known.value as? T {
+            return value
+        }
+        // Drop what has long gone stale, so that paging through years does not pile up.
+        if calendarMemo.count > 400 {
+            calendarMemo = calendarMemo.filter { Date().timeIntervalSince($0.value.at) < 600 }
+        }
+        let value = make()
+        calendarMemo[key] = (Date(), value)
+        return value
+    }
+
+    private static func key(_ interval: DateInterval) -> String {
+        "\(interval.start.timeIntervalSince1970)-\(interval.end.timeIntervalSince1970)"
+    }
+
+    /// Calendar events that touch `interval`; none while the calendar is off.
+    /// Kept until the calendars change, which the system reports.
+    func calendarEntries(in interval: DateInterval) -> [CalendarEntry] {
+        calendarRemembered("entries-" + Self.key(interval), life: 600) {
+            if isDemo {
+                var entries: [CalendarEntry] = []
+                var day = Calendar.current.startOfDay(for: interval.start)
+                while day < interval.end {
+                    entries += DemoData.schedule(dayStarting: day)
+                    day = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day + 86_400
+                }
+                return entries
+            }
+            return showsCalendar ? calendarReader.entries(in: interval) : []
+        }
+    }
+
+    /// What was recorded on one day, as blocks of one tag each. A day that
+    /// is over does not change; today is looked at again every half minute.
+    func calendarBlocks(on day: DateInterval) -> [Block] {
+        guard day.start <= Date() else { return [] }
+        return calendarRemembered("blocks-" + Self.key(day), life: day.end > Date() ? 30 : 900) {
+            Analyzer.blocks(events(in: day), in: day, tagger: tagger)
+        }
+    }
+
+    /// Recorded time per day and tag over a longer stretch, by start of day.
+    ///
+    /// Worked out in the background a month at a time and kept, because a
+    /// year of records takes too long to go through while a page is being
+    /// drawn. Answers at once with what is known; the page is drawn again
+    /// when the rest arrives.
+    func calendarTotals(in interval: DateInterval) -> [Date: DayTotal] {
+        let calendar = Calendar.current
+        let stamp = calendarStamp
+        var months: [DateInterval] = []
+        var cursor = interval.start
+        while cursor < interval.end, let month = calendar.dateInterval(of: .month, for: cursor) {
+            months.append(month)
+            cursor = month.end
+        }
+        var result: [Date: DayTotal] = [:]
+        var missing: [DateInterval] = []
+        let now = Date()
+        for month in months where month.start <= now {
+            let known = monthTotals[month.start]
+            if let known { result.merge(known.days) { first, _ in first } }
+            // Past months stay as they are; the running one goes stale.
+            let fresh = known.map { $0.stamp == stamp && (month.end <= now ? true : now.timeIntervalSince($0.at) < 60) } ?? false
+            if !fresh, !monthsLoading.contains(month.start) { missing.append(month) }
+        }
+        if let first = missing.first, let last = missing.last {
+            let span = DateInterval(start: first.start, end: last.end)
+            missing.forEach { monthsLoading.insert($0.start) }
+            let store = store, tagger = tagger, device = deviceFilter
+            Task.detached(priority: .userInitiated) { [weak self] in
+                var events = (try? store.events(from: span.start, to: span.end)) ?? []
+                if let device { events = events.filter { $0.device == device } }
+                let totals = Analyzer.dayTotals(events, in: span, tagger: tagger)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    for month in missing {
+                        self.monthsLoading.remove(month.start)
+                        self.monthTotals[month.start] = (stamp, Date(), totals.filter { month.contains($0.key) })
+                    }
+                    if self.pane == .calendar { self.objectWillChange.send() }
+                }
+            }
+        }
+        return result
+    }
+
+    /// Time at the Mac during a stretch of one day, by tag and app.
+    func calendarSummary(during interval: DateInterval) -> DaySummary {
+        calendarRemembered("summary-" + Self.key(interval), life: 60) {
+            Analyzer.summarize(events(in: interval), in: interval, tagger: tagger)
+        }
+    }
+
+    /// Shows what was recorded during a stretch of time, on the Timeline page.
+    func showTimeline(during interval: DateInterval) {
+        let start = Calendar.current.startOfDay(for: interval.start)
+        guard start <= Calendar.current.startOfDay(for: Date()) else { return }
+        if day != start { day = start }
+        pane = .timeline
+        timelineMode = .gantt
+        selection = interval
+    }
+
+    private func watchCalendar() {
+        calendarReader.onChange = { [weak self] in
+            MainActor.assumeIsolated {
+                // Changes arrive in bursts while a calendar syncs.
+                guard let self, self.showsCalendar else { return }
+                self.calendarEpoch += 1
+                self.calendarReload?.cancel()
+                let work = DispatchWorkItem { [weak self] in self?.reload() }
+                self.calendarReload = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+            }
+        }
+    }
+
+    /// Turning it on asks macOS for access the first time. Events are read
+    /// for the day on screen and are not stored.
+    func setShowsCalendar(_ on: Bool) {
+        guard !isDemo else { return }
+        guard on else {
+            showsCalendar = false
+            calendarDenied = false
+            UserDefaults.standard.set(false, forKey: "showsCalendar")
+            reload()
+            return
+        }
+        Task { @MainActor in
+            let granted = await calendarReader.requestAccess()
+            showsCalendar = granted
+            calendarDenied = !granted
+            UserDefaults.standard.set(granted, forKey: "showsCalendar")
+            reload()
         }
     }
 

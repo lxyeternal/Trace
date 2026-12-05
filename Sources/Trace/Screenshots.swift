@@ -40,6 +40,14 @@ enum Screenshots {
                     block.events.contains { $0.id == event?.id }
                 }?.start, event: event?.id)
             },
+            Shot(name: "calendar") { model in
+                model.pane = .calendar
+                model.calendarGoToToday()
+                model.calendarMode = .day
+            },
+            Shot(name: "calendar-week") { $0.calendarMode = .week },
+            Shot(name: "calendar-month") { $0.calendarMode = .month },
+            Shot(name: "calendar-year") { $0.calendarMode = .year },
             Shot(name: "focus") { $0.pane = .focus },
             Shot(name: "reports") { $0.showReport(.week) },
             Shot(name: "year") { $0.showReport(.year) },
@@ -70,6 +78,7 @@ enum Screenshots {
                 if parts.count == 2 { size = NSSize(width: parts[0], height: parts[1]) }
             }
             let sidebarWasHidden = model.sidebarHidden
+            let calendarMode = model.calendarMode
             model.sidebarHidden = args.contains("--no-sidebar")
             window.setContentSize(size)
             window.center()
@@ -88,6 +97,7 @@ enum Screenshots {
                 ("menu", AnyView(MenuBarView())),
                 ("menu-session", AnyView(MenuBarView(startsPicking: true))),
                 ("new-tag", AnyView(NewTagForm().frame(width: 900).padding(20).background(Theme.bg))),
+                ("settings", AnyView(SettingsView())),
             ] + model.tags.prefix(1).map { ("tag-sources", AnyView(TagSourcesSheet(tag: $0))) }
             for (name, view) in panels {
                 if let data = await panel(view.environmentObject(model).environmentObject(watcher)) {
@@ -96,6 +106,7 @@ enum Screenshots {
             }
             // The setting is kept between launches; leave it as it was found.
             model.sidebarHidden = sidebarWasHidden
+            model.calendarMode = calendarMode
             NSApp.terminate(nil)
         }
     }

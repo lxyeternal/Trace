@@ -85,6 +85,10 @@ A week, a month or a year at a glance: a short review in plain sentences of what
 
 Sync is optional and off by default. Turn on **Sync with iCloud** in Settings and Trace keeps its records in a `Trace` folder in iCloud Drive: there is nothing to set up, and every Mac signed in to the same iCloud account that turns it on joins in. Each Mac writes its own records and reads the others'. Any other synced folder (Dropbox, a network drive) works too. Tags and rules are shared, and you can look at all Macs together or one at a time. The files are plain text, so the folder doubles as a backup.
 
+### Your calendar beside your day
+
+Turn on **Show my calendar** and the **Calendar** page puts the plan beside what happened. By day, the 24 hours run from top to bottom: your events on the left, the recorded time on the right, in the colors of your tags. Week, month and year views show the same from further away, and a click on an event tells how the time during it was actually spent. The same events sit as lanes above the day in lanes, so a meeting lines up with what was in front during it. Trace reads the calendars already set up on your Mac, so iCloud, Google, Outlook or Exchange all work once the account is added in System Settings › Internet Accounts, and changes show up by themselves. You add and edit events in the Calendar app as before; Trace only reads.
+
 ### Made for the Mac
 
 Native SwiftUI, light and dark appearance, English, Simplified Chinese and Russian (switchable without restarting), and launch at login. The menu bar panel shows today's total, the app in front, and what else is going on: a call, sound, windows on screen and apps open out of sight. Closing the window leaves Trace recording in the menu bar.
@@ -100,6 +104,7 @@ Native SwiftUI, light and dark appearance, English, Simplified Chinese and Russi
 ## Privacy
 
 - **Local by default.** Everything is stored in one SQLite file at `~/Library/Application Support/Trace/trace.sqlite`. Trace makes no network connections and has no account.
+- **The calendar is read-only and off by default.** When you turn it on, Trace reads the day's events to show them, stores none of them and never changes a calendar. The accounts are synced by macOS; Trace itself still makes no network connections.
 - **Sync only if you turn it on.** With a sync folder set, your records are also written there as readable files, and whatever syncs that folder carries them. Anyone who can open the folder can read them. Turn sync off and Trace stops writing to it.
 - **No keystrokes, no screenshots.** Trace reads the name of the app in front and, through the macOS Accessibility API, the title, document path and page address of its focused window. Nothing else.
 - **URLs without the sensitive part.** Query strings, fragments and credentials are removed before a URL is stored.

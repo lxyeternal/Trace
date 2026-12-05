@@ -1003,4 +1003,75 @@ final class TraceCoreTests: XCTestCase {
         XCTAssertEqual(Output.pad("开会", to: 6), "开会  ")
         XCTAssertEqual(Output.fit("/a/very/long/path/file.txt", to: 9), "…file.txt")
     }
+
+    func testScheduleBecomesLanesPerCalendar() {
+        let day = DateInterval(start: Date(timeIntervalSince1970: 1_700_000_000), duration: 86_400)
+        func at(_ minutes: Double) -> Date { day.start.addingTimeInterval(minutes * 60) }
+        let schedule = Analyzer.schedule([
+            CalendarEntry(title: "Review", start: at(600), end: at(660), calendar: "Work", color: 0x3478F6),
+            CalendarEntry(title: "Standup", start: at(540), end: at(555), calendar: "Work", color: 0x3478F6),
+            CalendarEntry(title: "Call", start: at(630), end: at(690), calendar: "Work"),
+            CalendarEntry(title: "Lunch", start: at(540), end: at(570), calendar: "Work", color: 0x3478F6),
+            CalendarEntry(title: "Dentist", start: at(900), end: at(960), calendar: "Home"),
+            CalendarEntry(title: "Late", start: at(1410), end: at(1500), calendar: "Home"),
+            CalendarEntry(title: "Yesterday", start: at(-120), end: at(-60), calendar: "Home"),
+            CalendarEntry(title: "Holiday", start: at(0), end: at(1440), calendar: "Holidays", allDay: true),
+        ], in: day)
+
+        XCTAssertEqual(schedule.rows.map(\.label), ["Work", "Home"])
+        XCTAssertEqual(schedule.rows.map(\.kind), [.calendar, .calendar])
+        XCTAssertEqual(schedule.allDay.map(\.title), ["Holiday"])
+        let work = schedule.rows[0]
+        XCTAssertEqual(work.tint, 0x3478F6)
+        // Two events that start together share a bar; overlap counts once.
+        XCTAssertEqual(work.bars.map(\.label), ["Lunch / Standup", "Review", "Call"])
+        XCTAssertEqual(work.seconds, (30 + 90) * 60)
+        // An event that runs past midnight is cut to the day.
+        XCTAssertEqual(schedule.rows[1].bars.last?.end, day.end)
+        XCTAssertEqual(schedule.rows[1].seconds, (60 + 30) * 60)
+        XCTAssertTrue(Analyzer.schedule([], in: day).isEmpty)
+    }
+
+    func testOverlappingEventsShareTheColumn() {
+        let day = DateInterval(start: Date(timeIntervalSince1970: 1_700_000_000), duration: 86_400)
+        func at(_ minutes: Double) -> Date { day.start.addingTimeInterval(minutes * 60) }
+        func entry(_ title: String, _ from: Double, _ to: Double, allDay: Bool = false) -> CalendarEntry {
+            CalendarEntry(title: title, start: at(from), end: at(to), calendar: "Work", allDay: allDay)
+        }
+        let placed = Analyzer.place([
+            entry("A", 540, 600), entry("B", 570, 630), entry("C", 600, 660),
+            entry("D", 720, 780),
+            entry("Trip", -600, 3000, allDay: true),
+        ], in: day)
+        let byTitle = Dictionary(uniqueKeysWithValues: placed.map { ($0.entry.title, $0) })
+        // A and B overlap, C starts as A ends and takes A's place; D stands alone.
+        XCTAssertEqual(byTitle["A"].map { [$0.column, $0.columns] }, [0, 2])
+        XCTAssertEqual(byTitle["B"].map { [$0.column, $0.columns] }, [1, 2])
+        XCTAssertEqual(byTitle["C"].map { [$0.column, $0.columns] }, [0, 2])
+        XCTAssertEqual(byTitle["D"].map { [$0.column, $0.columns] }, [0, 1])
+        XCTAssertNil(byTitle["Trip"])
+        XCTAssertEqual(Analyzer.allDay([entry("Trip", -600, 3000, allDay: true), entry("A", 540, 600)], in: day).map(\.title), ["Trip"])
+    }
+
+    func testDayTotalsMatchTheReport() throws {
+        let store = try EventStore()
+        let calendar = Calendar.current
+        let now = calendar.startOfDay(for: Date(timeIntervalSince1970: 1_700_000_000)).addingTimeInterval(21 * 3600)
+        var events = DemoData.events(now: now, days: 40, calendar: calendar)
+        // One record that runs over midnight has to be shared between two days.
+        let midnight = calendar.startOfDay(for: now)
+        events.append(ActivityEvent(sample: Sample(bundleID: "com.apple.dt.Xcode", appName: "Xcode"),
+                                    start: midnight.addingTimeInterval(-86_400 - 1800), end: midnight.addingTimeInterval(-86_400 + 1800)))
+        let tagger = Tagger(tags: try store.tags(), rules: try store.rules())
+        let range = DateInterval(start: midnight.addingTimeInterval(-30 * 86_400), end: midnight.addingTimeInterval(86_400))
+        let totals = Analyzer.dayTotals(events, in: range, tagger: tagger, calendar: calendar)
+        let report = Analyzer.report(events, in: range, tagger: tagger, calendar: calendar)
+
+        XCTAssertFalse(totals.isEmpty)
+        for day in report.days {
+            XCTAssertEqual(totals[day.day]?.total ?? 0, day.total, accuracy: 0.001)
+            XCTAssertEqual(totals[day.day]?.byTag.map(\.id).sorted() ?? [], day.byTag.map(\.id).sorted())
+        }
+        XCTAssertEqual(totals.values.reduce(0) { $0 + $1.total }, report.total, accuracy: 0.001)
+    }
 }

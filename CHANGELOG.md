@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- **Menus and shortcuts**: the pages are in the View menu with Command-1 to Command-6, next to Previous Day (Command-[), Next Day (Command-]) and Go to Today (Command-T). Command-F goes to the search field. A new Sessions menu starts and stops a session and pauses recording (Shift-Command-P).
+- **Calendar**: a new Calendar page shows the events of the calendars on your Mac (iCloud, Google, Outlook and any other account added in System Settings) beside what Trace recorded. By day, the 24 hours run from top to bottom with the plan on the left and what happened on the right; by week, seven days side by side; by month, each day with its events and its recorded time; by year, twelve small months. Click an event to see how the time during it was spent. The same events appear as lanes at the top of the day in lanes. Off until you turn it on; macOS asks for calendar access at that moment. Trace only reads events, stores none of them, and still makes no network connections: the accounts are synced by macOS.
+- **Menus and shortcuts**: the pages are in the View menu with Command-1 to Command-7, next to Previous Day (Command-[), Next Day (Command-]) and Go to Today (Command-T). Command-F goes to the search field. A new Sessions menu starts and stops a session and pauses recording (Shift-Command-P).
 - **Narrower window**: the sidebar can be hidden from its own button, the View menu or Control-Command-S, and the window can be as narrow as 720 points; rows of cards fold into one column when there is no room for two.
 - **VoiceOver**: charts read out their values. Every hour, day, month and block of the timeline is an item of its own with its time per tag, instead of the whole chart being one unnamed picture.
+- **Fixed**: in a short window the sidebar no longer slides up under the window's close, minimize and zoom buttons; the list of the day's tags shows as many as fit instead.
 - **Fixed**: the hour labels under "App switches per hour" were 9 points, below the smallest size macOS text should have; they are 10 now.
 - **Command line**: Trace.app now contains `trace`, a read-only tool for a terminal or a script. `trace report`, `trace events`, `trace sessions` and `trace tags` answer for today or any period, as text, JSON or CSV, and can be narrowed to a tag, an app or a project. See the README for how to link it into your `PATH`.
 

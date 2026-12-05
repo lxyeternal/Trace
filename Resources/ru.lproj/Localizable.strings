@@ -473,3 +473,27 @@
 "Stop Session" = "Завершить сеанс";
 "Pause Recording" = "Приостановить запись";
 "Resume Recording" = "Возобновить запись";
+
+"Show my calendar" = "Показывать мой календарь";
+"The day's events from the Calendar app appear on the Calendar page and as lanes on the Timeline page. Read only; nothing is stored." = "События дня из приложения «Календарь» показываются на странице «Календарь» и дорожками в «Хронологии». Только чтение; ничего не сохраняется.";
+"Trace is not allowed to read calendars. Allow it in System Settings, under Privacy & Security." = "У Trace нет доступа к календарям. Разрешите его в Системных настройках, в разделе «Конфиденциальность и безопасность».";
+"CALENDAR" = "КАЛЕНДАРЬ";
+"All day: %@" = "Весь день: %@";
+"Calendar" = "Календарь";
+"Your plan beside what you did" = "План рядом с тем, что было на деле";
+"Untitled" = "Без названия";
+"Not yet" = "Ещё не началось";
+"Away from the Mac" = "Не за Mac";
+"See in Timeline" = "Показать в хронологии";
+"%@ at the Mac" = "За Mac: %@";
+"Add or change events in the Calendar app" = "Добавить или изменить события в приложении «Календарь»";
+"Show the events of the calendars on this Mac: iCloud, Google, Outlook and other accounts. Read only; nothing is stored." = "Показывать события календарей на этом Mac: iCloud, Google, Outlook и других учётных записей. Только чтение; ничего не сохраняется.";
+"Planned" = "План";
+"What happened" = "На деле";
+"All day" = "Весь день";
+"%d more" = "ещё %d";
+"Less" = "Меньше";
+"More time recorded" = "Больше записанного времени";
+"Events in the calendar" = "Есть события в календаре";
+"Earlier" = "Раньше";
+"Later" = "Позже";

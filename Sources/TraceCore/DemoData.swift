@@ -76,6 +76,34 @@ public enum DemoData {
         (905, 1188, "us.zoom.xos", "zoom.us", .open),
     ]
 
+    /// A made-up calendar for the day that starts at `start`. Weekends are
+    /// free, except the demo's own day, which is always a working day.
+    public static func schedule(dayStarting start: Date, now: Date = Date(), calendar: Calendar = .current) -> [CalendarEntry] {
+        guard calendar.isDate(start, inSameDayAs: now) || !calendar.isDateInWeekend(start) else { return [] }
+        func entry(_ title: String, _ from: Int, _ to: Int, _ name: String, _ color: UInt32) -> CalendarEntry {
+            CalendarEntry(title: title, start: start.addingTimeInterval(TimeInterval(from * 60)),
+                          end: start.addingTimeInterval(TimeInterval(to * 60)), calendar: name, color: color)
+        }
+        let work: UInt32 = 0x3478F6, home: UInt32 = 0x34A853
+        var entries = [entry("Standup", 600, 615, "Work", work)]
+        // The demo's own day is always the same; the others take turns.
+        let turn = calendar.isDate(start, inSameDayAs: now) ? 0 : (calendar.ordinality(of: .day, in: .era, for: start) ?? 0) % 4
+        switch turn {
+        case 0:
+            entries += [entry("Design review", 915, 975, "Work", work), entry("Gym", 1110, 1170, "Home", home)]
+        case 1:
+            entries += [entry("1:1", 660, 690, "Work", work), entry("Lunch with Sam", 750, 810, "Home", home)]
+        case 2:
+            entries += [entry("Sprint planning", 840, 930, "Work", work), entry("Roadmap", 900, 960, "Work", work)]
+        default:
+            entries += [entry("Customer call", 690, 735, "Work", work), entry("Dentist", 990, 1050, "Home", home)]
+        }
+        if turn == 2, let end = calendar.date(byAdding: .day, value: 1, to: start) {
+            entries.append(CalendarEntry(title: "Release day", start: start, end: end, calendar: "Work", color: work, allDay: true))
+        }
+        return entries
+    }
+
     /// Background records to go with `events`, generated the same way.
     public static func background(now: Date = Date(), days: Int = 28, calendar: Calendar = .current) -> [ActivityEvent] {
         let today = calendar.startOfDay(for: now)

@@ -507,3 +507,27 @@
 "Stop Session" = "结束时段";
 "Pause Recording" = "暂停记录";
 "Resume Recording" = "继续记录";
+
+"Show my calendar" = "显示我的日历";
+"The day's events from the Calendar app appear on the Calendar page and as lanes on the Timeline page. Read only; nothing is stored." = "「日历」App 里当天的日程会显示在日历页，并作为轨道显示在时间线页。只读取，不保存。";
+"Trace is not allowed to read calendars. Allow it in System Settings, under Privacy & Security." = "Trace 没有读取日历的权限。请在系统设置的「隐私与安全性」里允许。";
+"CALENDAR" = "日程";
+"All day: %@" = "全天：%@";
+"Calendar" = "日历";
+"Your plan beside what you did" = "把计划和实际放在一起看";
+"Untitled" = "未命名";
+"Not yet" = "还没开始";
+"Away from the Mac" = "不在电脑前";
+"See in Timeline" = "在时间线查看";
+"%@ at the Mac" = "在电脑上 %@";
+"Add or change events in the Calendar app" = "在「日历」App 里添加或修改日程";
+"Show the events of the calendars on this Mac: iCloud, Google, Outlook and other accounts. Read only; nothing is stored." = "显示这台 Mac 上各个日历的日程：iCloud、Google、Outlook 和其他账户。只读取，不保存。";
+"Planned" = "计划";
+"What happened" = "实际";
+"All day" = "全天";
+"%d more" = "还有 %d 个";
+"Less" = "少";
+"More time recorded" = "记录的时间多";
+"Events in the calendar" = "当天有日程";
+"Earlier" = "更早";
+"Later" = "更晚";

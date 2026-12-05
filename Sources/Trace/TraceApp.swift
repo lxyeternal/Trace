@@ -74,15 +74,24 @@ private struct TraceCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
             }
             Divider()
-            Button(L("Previous Day")) { model.shiftDay(-1) }
-                .keyboardShortcut("[")
-                .disabled(!model.showsDay)
-            Button(L("Next Day")) { model.shiftDay(1) }
-                .keyboardShortcut("]")
-                .disabled(!model.showsDay || model.isToday)
-            Button(L("Go to Today")) { model.goToToday() }
-                .keyboardShortcut("t")
-                .disabled(!model.showsDay || model.isToday)
+            // On the Calendar page the same keys move by what it shows:
+            // a day, a week, a month or a year, also ahead of today.
+            let inCalendar = model.pane == .calendar
+            Button(inCalendar ? L("Earlier") : L("Previous Day")) {
+                if inCalendar { model.shiftCalendar(-1) } else { model.shiftDay(-1) }
+            }
+            .keyboardShortcut("[")
+            .disabled(!inCalendar && !model.showsDay)
+            Button(inCalendar ? L("Later") : L("Next Day")) {
+                if inCalendar { model.shiftCalendar(1) } else { model.shiftDay(1) }
+            }
+            .keyboardShortcut("]")
+            .disabled(inCalendar ? false : (!model.showsDay || model.isToday))
+            Button(L("Go to Today")) {
+                if inCalendar { model.calendarGoToToday() } else { model.goToToday() }
+            }
+            .keyboardShortcut("t")
+            .disabled(inCalendar ? model.calendarShowsNow : (!model.showsDay || model.isToday))
             Divider()
             Button(model.sidebarHidden ? L("Show Sidebar") : L("Hide Sidebar")) { model.sidebarHidden.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])

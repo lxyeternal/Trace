@@ -40,5 +40,6 @@ mkdir -p "$APP/Contents/Resources/en.lproj"
 # The hardened runtime is required for notarization and harmless otherwise.
 # Inside out: the tool first, then the app that contains it.
 codesign --force --options runtime --timestamp=none --identifier dev.trace.Trace.cli --sign "$IDENTITY" "$APP/Contents/Helpers/trace"
-codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP"
+# The entitlement lets the hardened runtime read calendars once the user agrees.
+codesign --force --options runtime --timestamp=none --entitlements Support/Trace.entitlements --sign "$IDENTITY" "$APP"
 echo "Built $APP"

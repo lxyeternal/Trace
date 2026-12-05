@@ -6,6 +6,7 @@ extension Pane {
         switch self {
         case .overview: return L("Overview")
         case .timeline: return L("Timeline")
+        case .calendar: return L("Calendar")
         case .focus: return L("Focus")
         case .reports: return L("Reports")
         case .tags: return L("Tags")
@@ -17,6 +18,7 @@ extension Pane {
         switch self {
         case .overview: return "square.grid.2x2"
         case .timeline: return "list.bullet.indent"
+        case .calendar: return "calendar"
         case .focus: return "scope"
         case .reports: return "chart.bar"
         case .tags: return "tag"
@@ -58,6 +60,7 @@ struct RootView: View {
                     switch model.pane {
                     case .overview: OverviewView()
                     case .timeline: TimelineView()
+                    case .calendar: CalendarView()
                     case .focus: FocusView()
                     case .reports: ReportsView()
                     case .tags: TagsView()
@@ -239,20 +242,26 @@ private struct Sidebar: View {
                 .accessibilityLabel(L("Show records from"))
             }
 
-            if !model.summary.byTag.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.isToday ? L("TODAY") : Fmt.day(model.day))
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.4)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 8)
-                    ForEach(model.summary.byTag.prefix(8)) { total in
-                        SidebarTagRow(total: total)
+            // The day's tags take the room that is left and show as many as
+            // fit. Without a limit a short window pushed the top of the
+            // sidebar up under the window's buttons.
+            GeometryReader { geo in
+                let fits = max(0, Int((geo.size.height - 20) / 30))
+                if fits > 0, !model.summary.byTag.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(model.isToday ? L("TODAY") : Fmt.day(model.day))
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.4)
+                            .foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 8)
+                        ForEach(model.summary.byTag.prefix(min(8, fits))) { total in
+                            SidebarTagRow(total: total)
+                        }
                     }
                 }
             }
-
-            Spacer(minLength: 0)
+            .frame(maxHeight: .infinity)
+            .clipped()
 
             VStack(spacing: 8) {
                 SettingsLink {
@@ -272,6 +281,7 @@ private struct Sidebar: View {
             }
         }
         .padding(EdgeInsets(top: 46, leading: 12, bottom: 16, trailing: 12))
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 

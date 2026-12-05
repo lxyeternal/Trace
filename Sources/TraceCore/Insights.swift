@@ -94,7 +94,7 @@ public struct GanttBar: Identifiable, Sendable {
 /// One lane of the day: everything of one tag, one app, one background
 /// activity or one Mac.
 public struct GanttRow: Identifiable, Sendable {
-    public enum Kind: Sendable { case tag, app, audio, mic, device, session, open }
+    public enum Kind: Sendable { case tag, app, audio, mic, device, session, open, calendar }
     public let id: String
     public let kind: Kind
     public let label: String
@@ -102,8 +102,12 @@ public struct GanttRow: Identifiable, Sendable {
     public let bundleID: String?
     public var seconds: TimeInterval
     public var bars: [GanttBar]
+    /// A color of the row's own as 0xRRGGBB; calendars have one.
+    public let tint: UInt32?
 
-    public init(id: String, kind: Kind, label: String, tag: Tag?, bundleID: String?, seconds: TimeInterval, bars: [GanttBar]) {
+    public init(id: String, kind: Kind, label: String, tag: Tag?, bundleID: String?, seconds: TimeInterval,
+                bars: [GanttBar], tint: UInt32? = nil) {
+        self.tint = tint
         self.id = id
         self.kind = kind
         self.label = label

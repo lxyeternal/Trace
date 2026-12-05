@@ -68,7 +68,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.panel)
         }
-        .frame(width: 760, height: 520)
+        .frame(width: 760, height: 590)
         .font(.system(size: 13))
         .foregroundStyle(Theme.ink)
     }
@@ -104,6 +104,22 @@ struct SettingsView: View {
         }
         row(L("Background sound counts too"), L("Also stay counted while music or a podcast plays in the background. Leave it off if sound often plays when you are not at the Mac.")) {
             Toggle(L("Background sound counts too"), isOn: $model.anySoundMeansPresent).toggleStyle(.switch).labelsHidden()
+        }
+        row(L("Show my calendar"),
+            model.calendarDenied
+                ? L("Trace is not allowed to read calendars. Allow it in System Settings, under Privacy & Security.")
+                : L("The day's events from the Calendar app appear on the Calendar page and as lanes on the Timeline page. Read only; nothing is stored.")) {
+            if model.calendarDenied {
+                Button(L("Open System Settings")) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.trBordered)
+            } else {
+                Toggle(L("Show my calendar"), isOn: Binding(get: { model.showsCalendar }, set: { model.setShowsCalendar($0) }))
+                    .toggleStyle(.switch).labelsHidden().disabled(model.isDemo)
+            }
         }
         row(L("Sessions notice when you leave"), L("Away for 15 minutes to 2 hours is left out of a running session. Longer, or a Mac asleep for 30 minutes, ends it at the moment you left. Off: a session runs until you stop it."), last: true) {
             Toggle(L("Sessions notice when you leave"), isOn: $model.pausesSessionsWhenAway).toggleStyle(.switch).labelsHidden()

@@ -50,6 +50,14 @@ enum Palette {
     }
 }
 
+extension Color {
+    /// A color given as 0xRRGGBB.
+    init(rgb: UInt32) {
+        self.init(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255,
+                  blue: Double(rgb & 0xFF) / 255)
+    }
+}
+
 // MARK: Surfaces
 
 /// A system material behind a view: the translucent sidebar of a window, or

@@ -14,6 +14,7 @@ struct GanttCard: View {
 
     var body: some View {
         let gantt = model.gantt(grouping)
+        let schedule = model.schedule
         let scale = DayScale(day: model.day, first: firstMoment(gantt), last: lastMoment(gantt))
         Card(padding: EdgeInsets(top: 16, leading: 20, bottom: 18, trailing: 20)) {
             VStack(alignment: .leading, spacing: 10) {
@@ -36,6 +37,14 @@ struct GanttCard: View {
                 }
 
                 axis(scale)
+                if !schedule.isEmpty {
+                    section(L("CALENDAR"), rows: schedule.rows, scale: scale)
+                    if !schedule.allDay.isEmpty {
+                        Text(String(format: L("All day: %@"), schedule.allDay.map(\.title).joined(separator: ", ")))
+                            .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                            .padding(.leading, schedule.rows.isEmpty ? 0 : labelWidth)
+                    }
+                }
                 if let sessions = sessionRow {
                     section(L("STARTED BY HAND"), rows: [sessions], scale: scale)
                 }
@@ -84,11 +93,11 @@ struct GanttCard: View {
     }
 
     private func firstMoment(_ gantt: Gantt) -> Date? {
-        ([model.summary.first] + (gantt.background + gantt.open).flatMap(\.bars).map { Optional($0.start) }).compactMap { $0 }.min()
+        ([model.summary.first] + (gantt.background + gantt.open + model.schedule.rows).flatMap(\.bars).map { Optional($0.start) }).compactMap { $0 }.min()
     }
 
     private func lastMoment(_ gantt: Gantt) -> Date? {
-        ([model.summary.last] + (gantt.background + gantt.open).flatMap(\.bars).map { Optional($0.end) }).compactMap { $0 }.max()
+        ([model.summary.last] + (gantt.background + gantt.open + model.schedule.rows).flatMap(\.bars).map { Optional($0.end) }).compactMap { $0 }.max()
     }
 
     private func axis(_ scale: DayScale) -> some View {
@@ -141,6 +150,9 @@ struct GanttCard: View {
             case .mic: symbol("phone.fill")
             case .device: symbol("laptopcomputer")
             case .session: symbol("timer")
+            case .calendar:
+                Image(systemName: "calendar").font(.system(size: 11))
+                    .foregroundStyle(row.tint.map(Color.init(rgb:)) ?? Theme.muted).frame(width: 18)
             }
             Text(name(row)).fontWeight(.medium).lineLimit(1)
             Spacer(minLength: 4)
@@ -192,15 +204,24 @@ private struct GanttLane: View {
                     Button { select(bar) } label: {
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(color(bar))
+                            .overlay {
+                                // Planned, not measured: an outline sets it apart.
+                                if row.kind == .calendar {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .strokeBorder(tint.opacity(0.8), lineWidth: 1)
+                                }
+                            }
                             .frame(width: w, height: barHeight)
                             .overlay(alignment: .leading) {
-                                if !bar.label.isEmpty, w > 54, row.kind != .tag {
+                                // An event's title may run on past its bar, up to the next one.
+                                let room = row.kind == .calendar ? max(w, self.room(after: bar, x: x, width: width)) : w
+                                if !bar.label.isEmpty, room > 54, row.kind != .tag {
                                     Text(bar.label)
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(row.kind == .app || row.kind == .session ? Color.white : Theme.ink)
                                         .lineLimit(1)
                                         .padding(.horizontal, 5)
-                                        .frame(width: w, alignment: .leading)
+                                        .frame(width: room, alignment: .leading)
                                 }
                             }
                     }
@@ -218,11 +239,22 @@ private struct GanttLane: View {
             .frame(width: width, height: geo.size.height, alignment: .leading)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.label) \(Fmt.duration(row.seconds))")
+        .accessibilityLabel(row.kind == .calendar
+            ? "\(row.label) \(Fmt.duration(row.seconds)): " + row.bars.map { "\($0.label) \(Fmt.time($0.start))" }.joined(separator: ", ")
+            : "\(row.label) \(Fmt.duration(row.seconds))")
     }
+
+    /// The width from a bar's start to the next bar, or to the end of the lane.
+    private func room(after bar: GanttBar, x: CGFloat, width: CGFloat) -> CGFloat {
+        let next = row.bars.first { $0.start > bar.start }.map { width * CGFloat(scale.fraction($0.start)) } ?? width
+        return min(next - 4, width) - x
+    }
+
+    private var tint: Color { row.tint.map(Color.init(rgb:)) ?? Theme.muted }
 
     private func color(_ bar: GanttBar) -> Color {
         switch row.kind {
+        case .calendar: return tint.opacity(0.22)
         case .device: return Theme.accent.opacity(0.55)
         case .audio, .mic: return Palette.color(bar.tag).opacity(0.38)
         case .open: return Palette.color(bar.tag).opacity(bar.faint ? 0.2 : 0.6)
