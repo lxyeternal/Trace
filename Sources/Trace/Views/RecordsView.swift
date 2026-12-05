@@ -26,11 +26,13 @@ struct TagFilterBar: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Circle().fill(color).frame(width: 8, height: 8)
+                    .overlay(Circle().strokeBorder(isOn ? Theme.onAccent.opacity(0.6) : .clear))
                 Text(label).fontWeight(isOn ? .semibold : .medium)
             }
+            .foregroundStyle(isOn ? Theme.onAccent : Theme.ink)
             .padding(.horizontal, 12)
             .frame(height: 28)
-            .background(isOn ? Theme.hover : .clear, in: Capsule())
+            .background(isOn ? Theme.accent : Theme.panel, in: Capsule())
             .overlay(Capsule().strokeBorder(isOn ? .clear : Theme.line))
             .contentShape(Capsule())
         }
@@ -60,18 +62,18 @@ struct RecordsView: View {
             ?? selected.flatMap { event in blocks.first { $0.start <= event.start && event.start < $0.end } }
             ?? blocks.last
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 20) {
             // Folded, the details of the selected record come first: below a
             // long list they would be out of sight.
+            if let current {
+                DayStrip(blocks: blocks, current: current)
+            }
             if pageWidth < 860, selected != nil {
                 Inspector(event: selected, blocks: blocks)
             }
-            Fold {
+            Fold(spacing: 28) {
                 VStack(spacing: 12) {
-                    if let current {
-                        DayStripCard(blocks: blocks, current: current)
-                    }
-                    Card(padding: EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20)) {
+                    Card(padding: EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18)) {
                         VStack(spacing: 0) {
                             if blocks.isEmpty {
                                 Text(L("No matching records")).foregroundStyle(Theme.muted)
@@ -89,6 +91,7 @@ struct RecordsView: View {
                 }
                 if pageWidth >= 860 {
                     Inspector(event: selected, blocks: blocks).frame(width: 320)
+                        .padding(.top, 4)
                 }
             }
         }
@@ -114,14 +117,15 @@ struct RecordsView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Color.clear.frame(width: 12)
-                Text("\(Fmt.time(from)) – \(Fmt.time(to))").foregroundStyle(Theme.muted).frame(width: 96, alignment: .leading)
-                Swatch(color: Theme.line)
-                Text(L("Away")).fontWeight(.semibold).foregroundStyle(Theme.muted)
-                Text(awayNote(from: from, to: to)).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                Text("\(Fmt.time(from)) – \(Fmt.time(to))").monospacedDigit().foregroundStyle(Theme.muted)
+                    .frame(width: 100, alignment: .leading)
+                Capsule().strokeBorder(Theme.faint, style: StrokeStyle(lineWidth: 1, dash: [2, 2])).frame(width: 4, height: 18)
+                Text(L("Away")).foregroundStyle(Theme.muted)
+                Text(awayNote(from: from, to: to)).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
                 Spacer()
-                Text(Fmt.duration(to.timeIntervalSince(from))).fontWeight(.semibold).foregroundStyle(Theme.muted)
+                Text(Fmt.duration(to.timeIntervalSince(from))).monospacedDigit().foregroundStyle(Theme.muted)
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: 40)
             Hairline()
         }
     }
@@ -148,28 +152,33 @@ struct RecordsView: View {
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                         .frame(width: 12)
                     Text("\(Fmt.time(block.start)) – \(Fmt.time(block.end))")
+                        .monospacedDigit()
                         .foregroundStyle(Theme.muted)
-                        .frame(width: 96, alignment: .leading)
-                    Swatch(block.tag)
-                    Text(tagName(block.tag)).fontWeight(.semibold)
-                    Text(Fmt.records(rows.count)).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    Text(block.title).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                        .frame(width: 100, alignment: .leading)
+                    Capsule().fill(Palette.color(block.tag)).frame(width: 4, height: 18)
+                    Text(tagName(block.tag)).fontWeight(.semibold).lineLimit(1).fixedSize()
+                    Text(block.title).foregroundStyle(Theme.muted).lineLimit(1)
                     if !model.devices.isEmpty {
                         Badge(text: model.deviceName(forDevice: block.device))
                     }
                     Spacer(minLength: 8)
-                    Text(Fmt.duration(block.duration)).fontWeight(.semibold)
+                    Text(Fmt.records(rows.count)).font(TypeScale.caption).foregroundStyle(Theme.muted).fixedSize()
+                    Text(Fmt.duration(block.duration)).fontWeight(.semibold).monospacedDigit()
+                        .frame(minWidth: 64, alignment: .trailing)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 46)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if isOpen {
-                ForEach(rows) { event in
-                    RecordRow(event: event, isSelected: event.id == selected?.id) {
-                        model.selectedEventID = event.id
+                VStack(spacing: 2) {
+                    ForEach(rows) { event in
+                        RecordRow(event: event, isSelected: event.id == selected?.id) {
+                            model.selectedEventID = event.id
+                        }
                     }
                 }
+                .padding(.bottom, 8)
             }
             Hairline()
         }
@@ -186,32 +195,40 @@ private struct RecordRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Text(Fmt.time(event.start)).foregroundStyle(Theme.muted).frame(width: 40, alignment: .leading)
-                AppIcon(bundleID: event.bundleID, size: 28)
-                VStack(alignment: .leading, spacing: 0) {
+                Text(Fmt.time(event.start)).monospacedDigit().foregroundStyle(Theme.muted)
+                    .frame(width: 44, alignment: .leading)
+                AppIcon(bundleID: event.bundleID, size: 26)
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(event.headline).fontWeight(.semibold).lineLimit(1)
+                        Text(event.headline).fontWeight(.medium).lineLimit(1)
                         Badge(text: event.kindName)
                     }
                     if let detail = event.detail {
-                        Text(detail).font(Theme.mono).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                        Text(detail).font(TypeScale.caption).foregroundStyle(Theme.muted)
+                            .lineLimit(1).truncationMode(.middle)
                     }
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 4) {
                     ForEach(model.tagger.tags(for: event).prefix(2)) { tag in TagChip(tag: tag, round: true) }
                 }
-                Text(Fmt.duration(event.duration)).foregroundStyle(Theme.muted).frame(width: 52, alignment: .trailing)
+                Text(Fmt.duration(event.duration)).monospacedDigit().foregroundStyle(Theme.muted)
+                    .frame(width: 56, alignment: .trailing)
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 52)
+            .frame(minHeight: 50)
             .background(isSelected ? Theme.soft : (hovering ? Theme.hover : .clear),
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule().fill(Theme.accent).frame(width: 3, height: 22).offset(x: 1)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, -10)
-        .padding(.bottom, 4)
+        .padding(.leading, 12)
+        .padding(.trailing, -10)
         .onHover { hovering = $0 }
         .contextMenu {
             Button(L("Delete this record"), role: .destructive) { model.deleteEvent(event) }
@@ -219,8 +236,9 @@ private struct RecordRow: View {
     }
 }
 
-/// The whole day as one strip, with the selected session magnified below.
-private struct DayStripCard: View {
+/// The whole day as one ribbon, the open session singled out, and the apps
+/// of that session in order below.
+private struct DayStrip: View {
     @EnvironmentObject private var model: AppModel
     let blocks: [Block]
     let current: Block
@@ -229,51 +247,43 @@ private struct DayStripCard: View {
         let scale = DayScale(day: model.day, first: model.summary.first, last: model.summary.last)
         let runs = Analyzer.appRuns(current.events, in: DateInterval(start: current.start, end: current.end),
                                     tagger: model.tagger, maxGap: 5)
-        Card(padding: EdgeInsets(top: 14, leading: 20, bottom: 16, trailing: 20)) {
+        VStack(alignment: .leading, spacing: 14) {
+            DayTrace(scale: scale, blocks: blocks, now: model.isToday ? Date() : nil, height: 30,
+                     highlighted: current.start) { block in
+                model.selectedBlock = block.start
+            }
+            .accessibilityLabel(L("The whole day; click a session to magnify it"))
+
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    let labels = scale.labels()
-                    ForEach(labels, id: \.self) { hour in
-                        Text(String(format: "%02d", hour))
-                        if hour != labels.last { Spacer() }
-                    }
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.muted)
-                .accessibilityHidden(true)
-
-                Lane(pieces: blocks.enumerated().map { index, block in
-                    .init(id: index, start: scale.fraction(block.start), length: scale.length(block.duration),
-                          color: Palette.color(block.tag),
-                          tip: "\(tagName(block.tag)) · \(Fmt.time(block.start)) – \(Fmt.time(block.end))",
-                          opacity: block.start == current.start ? 1 : 0.35)
-                }, height: 30, radius: 7) { index in
-                    model.selectedBlock = blocks[index].start
-                }
-                .accessibilityLabel(L("The whole day; click a session to magnify it"))
-
-                HStack(spacing: 8) {
-                    Text("\(Fmt.time(current.start)) – \(Fmt.time(current.end))").fontWeight(.semibold)
-                    Text(L("Magnified") + " · " + Fmt.records(current.events.count))
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Capsule().fill(Palette.color(current.tag)).frame(width: 4, height: 14)
+                    Text(tagName(current.tag)).fontWeight(.semibold)
+                    Text("\(Fmt.time(current.start)) – \(Fmt.time(current.end))").monospacedDigit()
                         .foregroundStyle(Theme.muted)
+                    Spacer()
+                    Text(Fmt.records(current.events.count) + " · " + Fmt.duration(current.duration))
+                        .font(TypeScale.caption).foregroundStyle(Theme.muted)
                 }
-                .padding(.top, 6)
-
                 GeometryReader { geo in
                     let total = max(runs.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }, 1)
-                    let usable = max(0, geo.size.width - CGFloat(max(runs.count - 1, 0)) * 2)
-                    HStack(spacing: 2) {
+                    let usable = max(0, geo.size.width - CGFloat(max(runs.count - 1, 0)) * 3)
+                    HStack(spacing: 3) {
                         ForEach(runs) { run in
                             let width = usable * CGFloat(run.end.timeIntervalSince(run.start) / total)
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Palette.color(run.tag).opacity(0.28))
-                                .frame(width: max(1, width))
-                                .overlay {
-                                    if width > 44 {
-                                        Text(run.appName).font(.system(size: 11, weight: .semibold))
-                                            .lineLimit(1).padding(.horizontal, 4)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Palette.color(run.tag).opacity(0.16))
+                                .overlay(alignment: .leading) {
+                                    if width > 56 {
+                                        HStack(spacing: 6) {
+                                            AppIcon(bundleID: run.bundleID, size: 16)
+                                            Text(run.appName).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 8)
+                                    } else if width > 26 {
+                                        AppIcon(bundleID: run.bundleID, size: 16).frame(maxWidth: .infinity)
                                     }
                                 }
+                                .frame(width: max(1, width))
                                 .help("\(run.appName) · \(Fmt.time(run.start)) – \(Fmt.time(run.end))")
                         }
                     }
@@ -292,14 +302,14 @@ private struct Inspector: View {
     let blocks: [Block]
 
     var body: some View {
-        Card(padding: .hv(20, 18)) {
-            if let event {
-                content(event)
-            } else {
+        if let event {
+            content(event)
+        } else {
+            Well(padding: .hv(20, 18)) {
                 EmptyState(title: L("No record selected"),
                            note: L("Open a session on the left and click a record to see its details and edit its tags."),
                            symbol: "cursorarrow.click")
-                    .frame(height: 260)
+                    .frame(height: 240)
             }
         }
     }
@@ -308,16 +318,20 @@ private struct Inspector: View {
         let tags = model.tagger.tags(for: event)
         let session = blocks.first { $0.start <= event.start && event.start < $0.end }
         let same = model.events.filter { sameItem($0, event) }
-        return VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(Fmt.time(event.start)) – \(Fmt.time(event.end)) · \(Fmt.duration(event.duration))")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
-                Text(event.title.isEmpty ? event.appName : event.title)
-                    .font(.system(size: 16, weight: .bold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+        return VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 12) {
+                AppIcon(bundleID: event.bundleID, size: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(event.title.isEmpty ? event.appName : event.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Text("\(Fmt.time(event.start)) – \(Fmt.time(event.end)) · \(Fmt.duration(event.duration))")
+                        .font(TypeScale.caption).monospacedDigit()
+                        .foregroundStyle(Theme.muted)
+                }
             }
+            Well(padding: .hv(14, 12)) {
             Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 8) {
                 field(L("App")) { Text(event.appName) }
                 field(L("Type")) { Text(event.kindName) }
@@ -346,9 +360,10 @@ private struct Inspector: View {
                                 Fmt.duration(same.reduce(0) { $0 + $1.duration })))
                 }
             }
-            Hairline()
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L("Tags")).fontWeight(.semibold)
+            .font(TypeScale.caption)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L("Tags")).font(TypeScale.heading)
                 FlowLayout(spacing: 6) {
                     ForEach(tags) { tag in
                         HStack(spacing: 6) {
@@ -367,7 +382,7 @@ private struct Inspector: View {
                             .accessibilityLabel(String(format: L("Remove tag %@"), tag.displayName))
                         }
                         .padding(EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 4))
-                        .overlay(Capsule().strokeBorder(Theme.line))
+                        .background(Palette.color(tag).opacity(0.12), in: Capsule())
                     }
                     Menu {
                         ForEach(model.tags.filter { tag in tag.enabled && !tags.contains { $0.id == tag.id } }) { tag in
@@ -393,19 +408,22 @@ private struct Inspector: View {
                     }
                     .buttonStyle(TRButtonStyle(kind: .prominent, height: 28))
                 }
-                .padding(12)
+                .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.soft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .raised(radius: 12)
             }
-            Button(L("Delete this record")) { model.deleteEvent(event) }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.muted)
+            Button(role: .destructive) { model.deleteEvent(event) } label: {
+                Label(L("Delete this record"), systemImage: "trash")
+            }
+            .buttonStyle(.plain)
+            .font(TypeScale.caption)
+            .foregroundStyle(Theme.muted)
         }
     }
 
     private func field<Content: View>(_ label: String, @ViewBuilder value: () -> Content) -> some View {
         GridRow {
-            Text(label).foregroundStyle(Theme.muted).frame(width: 64, alignment: .leading)
+            Text(label).foregroundStyle(Theme.muted).frame(width: 58, alignment: .leading)
             value().frame(maxWidth: .infinity, alignment: .leading)
         }
     }

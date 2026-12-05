@@ -10,6 +10,8 @@ struct DayTrace: View {
     var now: Date?
     var height: CGFloat = 36
     var showsHours = true
+    /// A stretch to single out; the others fade.
+    var highlighted: Date?
     var onSelect: ((Block) -> Void)?
 
     @State private var hovered: Date?
@@ -26,7 +28,7 @@ struct DayTrace: View {
                         let w = max(2, width * scale.length(block.duration) - 1.5)
                         RoundedRectangle(cornerRadius: min(4, w / 2), style: .continuous)
                             .fill(Palette.color(block.tag))
-                            .opacity(hovered == nil || hovered == block.start ? 1 : 0.45)
+                            .opacity(opacity(block))
                             .frame(width: w, height: height)
                             .offset(x: x)
                             .onHover { inside in
@@ -63,6 +65,12 @@ struct DayTrace: View {
 
             if showsHours { hours }
         }
+    }
+
+    private func opacity(_ block: Block) -> Double {
+        if let hovered { return hovered == block.start ? 1 : 0.45 }
+        if let highlighted { return highlighted == block.start ? 1 : 0.35 }
+        return 1
     }
 
     private var hours: some View {
