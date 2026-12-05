@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4
+
+- **A new look**: the controls are black, white and greys, so the colours of your tags are what stands out, and red marks the present moment, as in Calendar. Raised cards are kept for what a page is about; the rest sits on the page with more room, and small text is no longer squeezed.
+- **Overview**: the day is one ribbon in the colours of your tags, with the hours under it and a red line at the present moment. Click a stretch to see its records. Below it: each tag's time and share, what is in front right now with a running session and the next calendar event, goals, where the time went (apps, documents and sites, projects), time per hour, focus and the activity log. The menu bar panel shows the same ribbon.
+- **Tag names per language**: a tag can have a name in each language, so a tag you call 开会 in Chinese can be Meetings in English. Renaming a built-in tag in one language no longer changes it in the others; a name you gave before is kept for the language it was written in. Click a tag's name on the Tags page to rename it.
+- **Rules** are grouped by tag, with the matches of the week. **Tag** cards lead with the week's time. **Settings** are grouped as in System Settings, and their descriptions are no longer cut off.
+
 ## 0.4.3
 
 - **Calendar**: a new Calendar page shows the events of the calendars on your Mac (iCloud, Google, Outlook and any other account added in System Settings) beside what Trace recorded. By day, the 24 hours run from top to bottom with the plan on the left and what happened on the right; by week, seven days side by side; by month, each day with its events and its recorded time; by year, twelve small months. Click an event to see how the time during it was spent. The same events appear as lanes at the top of the day in lanes. Off until you turn it on; macOS asks for calendar access at that moment. Trace only reads events, stores none of them, and still makes no network connections: the accounts are synced by macOS.
