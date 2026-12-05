@@ -159,9 +159,8 @@ struct GoalEditor: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            Stepper(value: $minutes, in: 15...960, step: 15) {
-                Text(Fmt.duration(TimeInterval(minutes * 60))).fontWeight(.semibold).monospacedDigit()
-            }
+            DurationWheels(minutes: $minutes)
+                .padding(.vertical, 2)
             HStack {
                 if existing != nil {
                     Button(L("Remove goal"), role: .destructive) {
@@ -176,7 +175,7 @@ struct GoalEditor: View {
                     done()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(chosen == nil)
+                .disabled(chosen == nil || minutes == 0)
             }
         }
         .padding(16)

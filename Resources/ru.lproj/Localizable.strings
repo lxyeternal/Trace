@@ -518,3 +518,7 @@
 "%d rules" = "правил: %d";
 "%d this week" = "%d за неделю";
 "Nothing to do here." = "Здесь нечего делать.";
+
+"hr" = "ч";
+"Hours" = "Часы";
+"Minutes" = "Минуты";

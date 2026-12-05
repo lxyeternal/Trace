@@ -552,3 +552,7 @@
 "%d rules" = "%d 条规则";
 "%d this week" = "本周 %d 次";
 "Nothing to do here." = "这里没有要处理的。";
+
+"hr" = "小时";
+"Hours" = "小时";
+"Minutes" = "分钟";
