@@ -194,7 +194,7 @@ public enum CommandLineTool {
         if let wanted = options.tag {
             let known = try store.tags()
             let untagged = ["untagged", "none"].contains(wanted.lowercased())
-            let tag = known.first { same($0.name, wanted) || same($0.key ?? "", wanted) }
+            let tag = known.first { tag in tag.allNames.contains { same($0, wanted) } || same(tag.key ?? "", wanted) }
             guard untagged || tag != nil else {
                 throw Failure(message: "There is no tag named \"\(wanted)\". The tags are: "
                     + known.map(\.name).joined(separator: ", ") + ".", isUsage: false)

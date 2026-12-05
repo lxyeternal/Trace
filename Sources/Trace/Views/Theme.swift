@@ -14,20 +14,32 @@ enum Theme {
         })
     }
 
-    static let bg = dyn(0xF5F5F7, 0x1C1C1E)
-    static let panel = dyn(0xFFFFFF, 0x2A2A2D)
-    static let side = dyn(0xE9E9EB, 0x242426)
-    static let ink = dyn(0x1D1D1F, 0xF5F5F7)
-    static let muted = dyn(0x636366, 0xA8A8AE)
-    static let line = dyn(0x000000, 0xFFFFFF, alpha: (0.10, 0.12))
-    static let hover = dyn(0x000000, 0xFFFFFF, alpha: (0.07, 0.09))
-    static let accent = dyn(0x0A6CE0, 0x4DA3FF)
-    static let onAccent = dyn(0xFFFFFF, 0x04213F)
-    static let soft = dyn(0xE3EEFD, 0x1B3350)
+    // The chrome is black, white and greys, so that the colours of the tags
+    // are what the eye finds. Red is kept for "now", as in Calendar.
+    static let bg = dyn(0xF2F2F4, 0x18181A)
+    static let panel = dyn(0xFFFFFF, 0x242427)
+    static let side = dyn(0xE9E9EC, 0x202023)
+    static let ink = dyn(0x1D1D1F, 0xF2F2F4)
+    static let muted = dyn(0x5E5E63, 0xA3A3A9)
+    /// For marks that are not text: axis ticks, empty cells.
+    static let faint = dyn(0x000000, 0xFFFFFF, alpha: (0.16, 0.18))
+    static let line = dyn(0x000000, 0xFFFFFF, alpha: (0.08, 0.10))
+    static let hover = dyn(0x000000, 0xFFFFFF, alpha: (0.05, 0.08))
+    /// The main action, the selected item and links: ink, not a colour.
+    static let accent = dyn(0x1D1D1F, 0xF2F2F4)
+    static let onAccent = dyn(0xFFFFFF, 0x18181A)
+    static let soft = dyn(0x000000, 0xFFFFFF, alpha: (0.06, 0.10))
+    /// The present moment: the line across today, today's date, recording.
+    static let live = dyn(0xE5484D, 0xFF6369)
+    static let liveSoft = dyn(0xE5484D, 0xFF6369, alpha: (0.12, 0.18))
+    /// The colour of the app icon, for the app's own mark.
+    static let brand = dyn(0x0A6CE0, 0x3B8CFF)
     static let ok = dyn(0x2DA44E, 0x30D158)
-    static let shadow = dyn(0x000000, 0x000000, alpha: (0.05, 0.25))
+    static let shadow = dyn(0x000000, 0x000000, alpha: (0.05, 0.30))
     /// The quiet fill of a control that is not the main action.
-    static let fill = dyn(0x000000, 0xFFFFFF, alpha: (0.055, 0.10))
+    static let fill = dyn(0x000000, 0xFFFFFF, alpha: (0.05, 0.09))
+    /// The edge of a raised surface: barely there in light, a lit rim in dark.
+    static let rim = dyn(0x000000, 0xFFFFFF, alpha: (0.05, 0.07))
 
     static let palette: [Color] = [
         dyn(0x3478F6, 0x4C8DFF), dyn(0x9A5CE0, 0xB57BF0), dyn(0x34A86B, 0x3CCB7F), dyn(0xE8912D, 0xF5A947),
@@ -35,6 +47,20 @@ enum Theme {
     ]
 
     static let mono = Font.system(size: 12, design: .monospaced)
+}
+
+/// The sizes of type. Few, and far enough apart to tell what matters.
+enum TypeScale {
+    /// The one number a page is about.
+    static func display(_ size: CGFloat = 46) -> Font { .system(size: size, weight: .semibold, design: .rounded).monospacedDigit() }
+    /// A number that stands out, but less.
+    static let figure = Font.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit()
+    static let title = Font.system(size: 24, weight: .bold)
+    static let heading = Font.system(size: 15, weight: .semibold)
+    static let body = Font.system(size: 13)
+    static let caption = Font.system(size: 12)
+    /// Axis labels and the like.
+    static let micro = Font.system(size: 11).monospacedDigit()
 }
 
 enum Palette {
@@ -78,18 +104,94 @@ struct MaterialBackground: NSViewRepresentable {
     }
 }
 
-/// The rounded panel every section sits on.
+/// A raised surface, for what a page is about. Used sparingly: everything
+/// else sits on the page itself, so that being raised still means something.
 struct Card<Content: View>: View {
-    var padding: EdgeInsets = EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20)
+    var padding: EdgeInsets = EdgeInsets(top: 20, leading: 22, bottom: 20, trailing: 22)
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line.opacity(0.45)))
-            .shadow(color: Theme.shadow, radius: 8, y: 3)
+            .raised()
+    }
+}
+
+extension View {
+    /// The look of a raised surface: a close shadow for the edge and a wide,
+    /// soft one for the lift.
+    func raised(radius: CGFloat = 16) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(Theme.panel, in: shape)
+            .overlay(shape.strokeBorder(Theme.rim))
+            .shadow(color: Theme.shadow, radius: 1, y: 1)
+            .shadow(color: Theme.shadow.opacity(1.3), radius: 18, y: 8)
+    }
+}
+
+/// A section that sits on the page without a box: a heading, an optional
+/// line under it, a control on the right, and the content.
+struct Shelf<Content: View, Trailing: View>: View {
+    let title: String
+    var note: String = ""
+    @ViewBuilder var trailing: Trailing
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(TypeScale.heading)
+                    if !note.isEmpty {
+                        Text(note).font(TypeScale.caption).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                trailing
+            }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+extension Shelf where Trailing == EmptyView {
+    init(title: String, note: String = "", @ViewBuilder content: () -> Content) {
+        self.init(title: title, note: note, trailing: { EmptyView() }, content: content)
+    }
+}
+
+/// A quiet sunken area that groups a few things on the page.
+struct Well<Content: View>: View {
+    var padding: EdgeInsets = .hv(16, 14)
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// A figure with its name over it, standing on the page.
+struct Stat: View {
+    let title: String
+    let value: String
+    var detail: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
+            Text(value).font(TypeScale.figure).lineLimit(1).minimumScaleFactor(0.7)
+            if !detail.isEmpty {
+                Text(detail).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -132,14 +234,14 @@ struct PageHeader<Leading: View, Trailing: View>: View {
         // With the sidebar folded away, this is the way back to it.
         if model.sidebarHidden { SidebarToggle().padding(.trailing, -6) }
         leading
-        Text(title).font(.system(size: 22, weight: .bold)).tracking(-0.4).lineLimit(1).help(hint)
+        Text(title).font(TypeScale.title).tracking(-0.5).lineLimit(1).help(hint)
         if !pill.isEmpty {
             Text(pill)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(Theme.live)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
-                .background(Theme.soft, in: Capsule())
+                .background(Theme.liveSoft, in: Capsule())
         }
         if !subtitle.isEmpty {
             Text(subtitle).foregroundStyle(Theme.muted).lineLimit(1)
@@ -161,7 +263,7 @@ struct SectionTitle: View {
     var body: some View {
         // The note explains the section; it shows when the pointer rests on
         // the title rather than taking up a line of its own.
-        Text(title).font(.system(size: 15, weight: .semibold))
+        Text(title).font(TypeScale.heading)
             .help(note)
     }
 }
@@ -246,7 +348,14 @@ struct TRButtonStyle: ButtonStyle {
     enum Kind { case prominent, bordered, link }
     var kind: Kind = .bordered
     var height: CGFloat = 30
+    fileprivate var hovering = false
     @Environment(\.isEnabled) private var isEnabled
+
+    fileprivate func with(hovering: Bool) -> TRButtonStyle {
+        var copy = self
+        copy.hovering = hovering
+        return copy
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         Hoverable(style: self, configuration: configuration)
@@ -259,7 +368,7 @@ struct TRButtonStyle: ButtonStyle {
         @State private var hovering = false
 
         var body: some View {
-            style.label(configuration)
+            style.with(hovering: hovering).label(configuration)
                 .brightness(hovering && style.kind != .link ? (style.kind == .prominent ? 0.06 : -0.03) : 0)
                 .onHover { hovering = $0 }
                 .animation(.easeOut(duration: 0.12), value: hovering)
@@ -270,6 +379,7 @@ struct TRButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return configuration.label
             .fontWeight(kind == .bordered ? .medium : .semibold)
+            .underline(kind == .link && hovering)
             .lineLimit(1)
             .padding(.horizontal, kind == .link ? 0 : 12)
             .frame(minHeight: height)
@@ -290,7 +400,7 @@ struct TRButtonStyle: ButtonStyle {
 
     private var background: Color {
         switch kind {
-        case .prominent: return isEnabled ? Theme.accent : Theme.bg
+        case .prominent: return isEnabled ? Theme.accent : Theme.fill
         case .bordered: return Theme.fill
         case .link: return .clear
         }
@@ -312,7 +422,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 12, weight: .semibold))
                 .frame(width: 28, height: 28)
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .contentShape(Rectangle())
@@ -405,7 +515,7 @@ struct Meter: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.bg)
+                Capsule().fill(Theme.fill)
                 Capsule().fill(color).frame(width: max(height, geo.size.width * min(max(fraction, 0), 1)))
             }
         }
@@ -430,7 +540,7 @@ struct PillColumn: View {
             }
         }
         .frame(width: width, height: height)
-        .background(Theme.bg)
+        .background(Theme.fill)
         .clipShape(RoundedRectangle(cornerRadius: width / 2, style: .continuous))
         .accessibilityHidden(true)
     }
@@ -479,7 +589,7 @@ struct Lane: View {
             }
         }
         .frame(height: height)
-        .background(Theme.bg)
+        .background(Theme.fill)
         .clipShape(RoundedRectangle(cornerRadius: radius + 1, style: .continuous))
         .accessibilityElement(children: .contain)
     }
@@ -510,7 +620,7 @@ struct Badge: View {
             .foregroundStyle(Theme.muted)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .fixedSize()
     }
 }
@@ -555,11 +665,11 @@ struct BrandMark: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(Theme.accent)
+            .fill(Theme.brand)
             .frame(width: size, height: size)
             .overlay(
                 PulseShape()
-                    .stroke(Theme.onAccent, style: StrokeStyle(lineWidth: size * 0.085, lineCap: .round, lineJoin: .round))
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: size * 0.085, lineCap: .round, lineJoin: .round))
                     .frame(width: size * 0.66, height: size * 0.66)
             )
             .accessibilityHidden(true)

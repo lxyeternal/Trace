@@ -100,7 +100,7 @@ struct Page<Content: View>: View {
             // A narrow page gives up some of its margin first.
             let margin: CGFloat = geo.size.width < 860 ? 24 : 32
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) { content }
+                VStack(alignment: .leading, spacing: 28) { content }
                     .padding(EdgeInsets(top: topInset, leading: margin, bottom: 32, trailing: margin))
             }
             .environment(\.pageWidth, geo.size.width - margin * 2)
@@ -198,7 +198,7 @@ private struct Sidebar: View {
                         HStack(spacing: 10) {
                             Image(systemName: pane.icon)
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(isOn ? Theme.ink : Theme.muted)
                                 .frame(width: 16)
                             Text(pane.title)
                                 .fontWeight(isOn ? .semibold : .medium)
@@ -337,7 +337,7 @@ struct RecordingStatus: View {
     private var state: (title: String, color: Color) {
         if watcher.isPaused { return (L("Paused"), Palette.color(3)) }
         if watcher.isIdle { return (L("Away"), Theme.muted) }
-        return (L("Recording"), Theme.accent)
+        return (L("Recording"), Theme.live)
     }
 
     var body: some View {
@@ -361,7 +361,7 @@ struct RecordingStatus: View {
                             .lineLimit(1)
                     }
                     .font(.system(size: 11))
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.muted)
                 }
             }
             Spacer(minLength: 4)

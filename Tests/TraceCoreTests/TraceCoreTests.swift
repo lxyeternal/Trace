@@ -870,7 +870,7 @@ final class TraceCoreTests: XCTestCase {
         let zoom = ActivityEvent(sample: Sample(bundleID: "us.zoom.xos", appName: "Zoom"), start: t0, end: t0 + 60)
         XCTAssertEqual(try store.tagger().primary(for: zoom)?.name, "Meetings")
 
-        try store.renameTag(id: tag, to: "  Calls ")
+        try store.renameTag(id: tag, to: "  Calls ", language: "en")
         XCTAssertEqual(try store.tags().first { $0.id == tag }?.name, "Calls")
     }
 
@@ -1073,5 +1073,44 @@ final class TraceCoreTests: XCTestCase {
             XCTAssertEqual(totals[day.day]?.byTag.map(\.id).sorted() ?? [], day.byTag.map(\.id).sorted())
         }
         XCTAssertEqual(totals.values.reduce(0) { $0 + $1.total }, report.total, accuracy: 0.001)
+    }
+
+    func testTagsHaveANamePerLanguage() throws {
+        let store = try EventStore()
+        let comm = try XCTUnwrap(try store.tags().first { $0.key == "comm" })
+        let id = try XCTUnwrap(comm.id)
+
+        // A preset named in Chinese keeps its own name in other languages.
+        try store.renameTag(id: id, to: "开会", language: "zh-Hans", presetName: "沟通")
+        var tag = try XCTUnwrap(try store.tags().first { $0.id == id })
+        XCTAssertEqual(tag.name, "Communication")
+        XCTAssertEqual(tag.name(in: "zh-Hans"), "开会")
+        XCTAssertNil(tag.name(in: "en"))
+
+        try store.renameTag(id: id, to: "Meetings", language: "en", presetName: "Communication")
+        tag = try XCTUnwrap(try store.tags().first { $0.id == id })
+        XCTAssertEqual(tag.names, ["zh-Hans": "开会", "en": "Meetings"])
+        XCTAssertTrue(tag.allNames.contains("Meetings"))
+
+        // Back to the preset's own name: the language's name goes.
+        try store.renameTag(id: id, to: "沟通", language: "zh-Hans", presetName: "沟通")
+        tag = try XCTUnwrap(try store.tags().first { $0.id == id })
+        XCTAssertEqual(tag.names, ["en": "Meetings"])
+
+        // Names travel with the tagging snapshot.
+        let snapshot = try XCTUnwrap(try store.taggingSnapshot())
+        let other = try EventStore()
+        try other.applyTagging(snapshot)
+        XCTAssertEqual(try other.tags().first { $0.key == "comm" }?.names, ["en": "Meetings"])
+
+        // A custom tag named in one language takes it as its only name.
+        let custom = try store.addTag(name: "阅读", colorIndex: 3)
+        try store.renameTag(id: try XCTUnwrap(custom.id), to: "读书", language: "zh-Hans")
+        let renamed = try XCTUnwrap(try store.tags().first { $0.id == custom.id })
+        XCTAssertEqual(renamed.name, "读书")
+        XCTAssertNil(renamed.names)
+        XCTAssertEqual(Tag.language(of: "开会"), "zh-Hans")
+        XCTAssertEqual(Tag.language(of: "Встречи"), "ru")
+        XCTAssertEqual(Tag.language(of: "Meetings"), "en")
     }
 }

@@ -531,3 +531,24 @@
 "Events in the calendar" = "当天有日程";
 "Earlier" = "更早";
 "Later" = "更晚";
+
+/* Redesigned overview */
+"%.0f per hour" = "每小时 %.0f 次";
+"%@ has no tag yet." = "有 %@ 还没有标签。";
+"%d stretches" = "%d 段";
+"Add a rule" = "添加规则";
+"App switches" = "切换应用";
+"Documents and sites" = "文档和网站";
+"From %@ to %@" = "%@ 至 %@";
+"Give it a name in each language you use. A language left empty shows the name below it." = "为你使用的每种语言起一个名字。留空的语言显示下方的名字。";
+"Longest stretch" = "最长一段";
+"Next: %@ at %@" = "接下来：%@，%@";
+"Now" = "此刻";
+"Open Focus" = "打开专注";
+"Open timeline" = "打开时间线";
+"Where the time went" = "时间去哪了";
+"Rename %@" = "重命名“%@”";
+"Last seen at %@" = "最后出现于 %@";
+"%d rules" = "%d 条规则";
+"%d this week" = "本周 %d 次";
+"Nothing to do here." = "这里没有要处理的。";

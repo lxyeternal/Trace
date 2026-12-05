@@ -238,7 +238,7 @@ private struct HourGrid: View {
                         HStack(spacing: 6) {
                             Text(Fmt.weekday(column.day.start))
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(column.isToday ? Theme.accent : Theme.muted)
+                                .foregroundStyle(column.isToday ? Theme.live : Theme.muted)
                             DayNumber(day: column.day.start, isToday: column.isToday, size: 22)
                         }
                         .frame(maxWidth: .infinity)
@@ -345,7 +345,7 @@ private struct DayNumber: View {
             .font(.system(size: size * 0.55, weight: isToday ? .bold : .semibold).monospacedDigit())
             .foregroundStyle(isToday ? Theme.onAccent : (dimmed ? Theme.muted.opacity(0.6) : Theme.ink))
             .frame(minWidth: size, minHeight: size)
-            .background { if isToday { Circle().fill(Theme.accent) } }
+            .background { if isToday { Circle().fill(Theme.live) } }
     }
 }
 
@@ -391,8 +391,8 @@ private struct DayColumn: View {
                 }
                 if column.isToday {
                     HStack(spacing: 0) {
-                        Circle().fill(Theme.accent).frame(width: 7, height: 7)
-                        Rectangle().fill(Theme.accent).frame(height: 1.5)
+                        Circle().fill(Theme.live).frame(width: 7, height: 7)
+                        Rectangle().fill(Theme.live).frame(height: 1.5)
                     }
                     .offset(x: -3, y: y(Date()) - 3.5)
                     .allowsHitTesting(false)
@@ -727,7 +727,7 @@ private struct YearGrid: View {
                         Text(L("Less"))
                         ForEach([0.0, 0.25, 0.5, 0.75, 1.0], id: \.self) { level in
                             RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(level == 0 ? Theme.fill : Theme.accent.opacity(MiniMonth.opacity(level)))
+                                .fill(level == 0 ? Theme.fill : Theme.brand.opacity(MiniMonth.opacity(level)))
                                 .frame(width: 12, height: 12)
                         }
                         Text(L("More time recorded"))
@@ -782,7 +782,7 @@ private struct MiniMonth: View {
             Button { model.showCalendar(day: month, mode: .month) } label: {
                 Text(CalendarMath.monthName(month))
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(isCurrent ? Theme.accent : Theme.ink)
+                    .foregroundStyle(isCurrent ? Theme.live : Theme.ink)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -809,7 +809,7 @@ private struct MiniMonth: View {
         return Button { model.showCalendar(day: day) } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(level > 0 ? Theme.accent.opacity(Self.opacity(level)) : Color.clear)
+                    .fill(level > 0 ? Theme.brand.opacity(Self.opacity(level)) : Color.clear)
                 Text("\(Calendar.current.component(.day, from: day))")
                     .font(.system(size: 10, weight: isToday ? .bold : .regular).monospacedDigit())
                     .foregroundStyle(strong ? Theme.onAccent : Theme.ink)

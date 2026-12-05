@@ -212,7 +212,7 @@ final class AppModel: ObservableObject {
         defaults.register(defaults: ["captureTelegramChats": true, "captureTitles": true, "captureFiles": true, "captureURLs": true,
                                      "captureBackground": true, "captureOpenApps": true, "sessionAbsence": true])
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
-        language = AppLanguage(rawValue: defaults.string(forKey: "language") ?? "") ?? .system
+        language = AppLanguage(saved: defaults.string(forKey: "language") ?? "") ?? .system
         let minutes = defaults.integer(forKey: "idleMinutes")
         idleMinutes = minutes > 0 ? minutes : 3
         captureTitles = defaults.bool(forKey: "captureTitles")
@@ -242,7 +242,7 @@ final class AppModel: ObservableObject {
         }
         let demo = args.contains("--demo")
         isDemo = demo
-        if let override = value(after: "--language").flatMap(AppLanguage.init(rawValue:)) { language = override }
+        if let override = value(after: "--language").flatMap({ AppLanguage(saved: $0) }) { language = override }
         if let override = value(after: "--appearance").flatMap(Appearance.init(rawValue:)) { appearance = override }
         showsOnboarding = !demo && !defaults.bool(forKey: "onboarded")
         // For trying sync without touching real data: a separate database
@@ -697,9 +697,11 @@ final class AppModel: ObservableObject {
         changed()
     }
 
-    func renameTag(_ tag: Tag, to name: String) {
+    /// Names a tag in the language shown, or in `language`.
+    func renameTag(_ tag: Tag, to name: String, language: String = L10n.code) {
         guard let id = tag.id else { return }
-        try? store.renameTag(id: id, to: name)
+        try? store.renameTag(id: id, to: name, language: language,
+                             presetName: tag.isPreset ? L10n.translate(tag.name, to: language) : nil)
         changed()
     }
 

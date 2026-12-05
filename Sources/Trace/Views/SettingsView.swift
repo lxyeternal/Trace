@@ -48,25 +48,34 @@ struct SettingsView: View {
             .background(Theme.side)
             Rectangle().fill(Theme.line).frame(width: 1)
 
-            VStack(alignment: .leading, spacing: 18) {
-                Text(tab.title).font(.system(size: 18, weight: .bold))
-                switch tab {
-                case .general: general
-                case .recording: recording
-                case .privacy: privacy
-                case .sync: sync
-                case .data: data
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(tab.title).font(.system(size: 20, weight: .bold)).tracking(-0.3)
+                    switch tab {
+                    case .general: grouped { general }
+                    case .recording:
+                        grouped { recording }
+                        Text(L("The app in front and how long you stay are always recorded. Keystrokes and screen contents never are."))
+                            .font(TypeScale.caption)
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    case .privacy: privacy
+                    case .sync: grouped { sync }
+                    case .data: grouped { data }
+                    }
+                    Label(model.syncFolder == nil
+                          ? L("All data stays on this Mac. Trace never connects to the network.")
+                          : L("Trace itself never connects to the network. Records are also written to your sync folder."),
+                          systemImage: "lock")
+                        .font(TypeScale.caption)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.top, 8)
                 }
-                Spacer(minLength: 0)
-                Text(model.syncFolder == nil
-                     ? L("All data stays on this Mac. Trace never connects to the network.")
-                     : L("Trace itself never connects to the network. Records are also written to your sync folder."))
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
+                .padding(EdgeInsets(top: 24, leading: 28, bottom: 24, trailing: 28))
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .padding(EdgeInsets(top: 24, leading: 28, bottom: 24, trailing: 28))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Theme.panel)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.bg)
         }
         .frame(width: 760, height: 590)
         .font(.system(size: 13))
@@ -146,9 +155,6 @@ struct SettingsView: View {
         row(L("All open apps"), L("Every app that is open while you are at the Mac, and whether its window is on screen. Shown beside the app in front; it does not add to tracked time."), last: true) {
             Toggle(L("All open apps"), isOn: $model.captureOpenApps).toggleStyle(.switch).labelsHidden()
         }
-        Text(L("The app in front and how long you stay are always recorded. Keystrokes and screen contents never are."))
-            .font(.system(size: 12))
-            .foregroundStyle(Theme.muted)
     }
 
     @ViewBuilder private var privacy: some View {
@@ -253,18 +259,31 @@ struct SettingsView: View {
 
     // MARK: Helpers
 
+    /// Rows on one raised surface, the way System Settings groups them.
+    private func grouped<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+            .raised(radius: 12)
+    }
+
     private func row<Control: View>(_ title: String, _ note: String, mono: Bool = false, last: Bool = false,
                                     @ViewBuilder control: () -> Control) -> some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title).fontWeight(.semibold)
-                    Text(note).font(mono ? Theme.mono : .system(size: 12)).foregroundStyle(Theme.muted)
-                        .lineLimit(2).truncationMode(.middle)
+        VStack(spacing: 0) {
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).fontWeight(.medium)
+                    if mono {
+                        Text(note).font(Theme.mono).foregroundStyle(Theme.muted)
+                            .lineLimit(1).truncationMode(.middle).help(note)
+                    } else {
+                        Text(note).font(TypeScale.caption).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                Spacer(minLength: 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 control()
             }
+            .padding(.vertical, 12)
             if !last { Hairline() }
         }
     }

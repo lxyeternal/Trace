@@ -497,3 +497,24 @@
 "Events in the calendar" = "Есть события в календаре";
 "Earlier" = "Раньше";
 "Later" = "Позже";
+
+/* Redesigned overview */
+"%.0f per hour" = "%.0f в час";
+"%@ has no tag yet." = "%@ пока без метки.";
+"%d stretches" = "отрезков: %d";
+"Add a rule" = "Добавить правило";
+"App switches" = "Переключения";
+"Documents and sites" = "Документы и сайты";
+"From %@ to %@" = "С %@ до %@";
+"Give it a name in each language you use. A language left empty shows the name below it." = "Дайте название на каждом языке, которым вы пользуетесь. Для пустого языка показывается название ниже.";
+"Longest stretch" = "Самый долгий отрезок";
+"Next: %@ at %@" = "Далее: %@ в %@";
+"Now" = "Сейчас";
+"Open Focus" = "Открыть «Концентрацию»";
+"Open timeline" = "Открыть хронологию";
+"Where the time went" = "Куда ушло время";
+"Rename %@" = "Переименовать «%@»";
+"Last seen at %@" = "Последний раз в %@";
+"%d rules" = "правил: %d";
+"%d this week" = "%d за неделю";
+"Nothing to do here." = "Здесь нечего делать.";

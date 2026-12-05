@@ -210,6 +210,9 @@ public struct Tag: Codable, Identifiable, Hashable, Sendable,
     public var enabled: Bool
     public var sortOrder: Int
     public var role: TagRole
+    /// The tag's name in particular languages, by code ("en", "zh-Hans",
+    /// "ru"). A language without one shows `name`, translated for a preset.
+    public var names: [String: String]?
 
     public static let databaseTableName = "tag"
 
@@ -222,6 +225,27 @@ public struct Tag: Codable, Identifiable, Hashable, Sendable,
         self.enabled = enabled
         self.sortOrder = sortOrder
         self.role = role ?? TagRole.initial(key: key)
+    }
+
+    /// The name to show in `language`, before a preset's translation.
+    public func name(in language: String) -> String? {
+        guard let own = names?[language]?.trimmingCharacters(in: .whitespaces), !own.isEmpty else { return nil }
+        return own
+    }
+
+    /// Every name the tag goes by, for finding it by name.
+    public var allNames: [String] { [name] + (names.map { Array($0.values) } ?? []) }
+
+    /// The language a name is most likely written in, judged by its letters.
+    public static func language(of text: String) -> String {
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF: return "zh-Hans"
+            case 0x0400...0x04FF: return "ru"
+            default: continue
+            }
+        }
+        return "en"
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) {
@@ -272,6 +296,7 @@ public struct TaggingSnapshot: Codable, Equatable, Sendable {
         public var rules: [RuleEntry]
         public var role: TagRole?
         public var goal: GoalEntry?
+        public var names: [String: String]?
     }
 
     public struct GoalEntry: Codable, Equatable, Sendable {

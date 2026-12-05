@@ -232,7 +232,7 @@ private struct GanttLane: View {
                 if showsNow {
                     let now = scale.fraction(Date())
                     if now >= 0, now <= 1 {
-                        Rectangle().fill(Theme.accent).frame(width: 1.5).offset(x: width * CGFloat(now))
+                        Rectangle().fill(Theme.live).frame(width: 1.5).offset(x: width * CGFloat(now))
                     }
                 }
             }
@@ -255,7 +255,7 @@ private struct GanttLane: View {
     private func color(_ bar: GanttBar) -> Color {
         switch row.kind {
         case .calendar: return tint.opacity(0.22)
-        case .device: return Theme.accent.opacity(0.55)
+        case .device: return Theme.muted.opacity(0.5)
         case .audio, .mic: return Palette.color(bar.tag).opacity(0.38)
         case .open: return Palette.color(bar.tag).opacity(bar.faint ? 0.2 : 0.6)
         default: return Palette.color(bar.tag)

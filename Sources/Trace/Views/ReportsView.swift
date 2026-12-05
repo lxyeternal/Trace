@@ -197,7 +197,7 @@ private struct TrendCard: View {
                                 width: width, height: 200)
                             Text(column.label.isEmpty ? " " : column.label)
                                 .font(.system(size: 12, weight: column.isNow ? .bold : .regular))
-                                .foregroundStyle(column.isNow ? Theme.accent : Theme.muted)
+                                .foregroundStyle(column.isNow ? Theme.live : Theme.muted)
                                 .lineLimit(1)
                                 .fixedSize()
                         }
@@ -255,7 +255,7 @@ private struct HeatCard: View {
         let cells = Dictionary(uniqueKeysWithValues: report.heat.map { ($0.id, $0.seconds) })
         let peak = max(report.heat.map(\.seconds).max() ?? 0, 1)
 
-        return Card(padding: .hv(20, 18)) {
+        return Group {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: L("Active hours"), note: L("The darker the cell, the fuller that hour was"))
                 VStack(spacing: 4) {
@@ -269,7 +269,7 @@ private struct HeatCard: View {
                                 ForEach(0..<24, id: \.self) { hour in
                                     let seconds = cells[weekday * 24 + hour] ?? 0
                                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(seconds > 0 ? Theme.accent.opacity(0.2 + 0.8 * seconds / peak) : Theme.bg)
+                                        .fill(seconds > 0 ? Theme.brand.opacity(0.2 + 0.8 * seconds / peak) : Theme.bg)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 20)
                                         .help("\(symbols[weekday - 1]) \(String(format: "%02d:00", hour)) · \(Fmt.duration(seconds))")
@@ -380,7 +380,7 @@ private struct ReviewCard: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: line.symbol)
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(Theme.muted)
                                 .frame(width: 16)
                             Text(line.text).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
@@ -399,19 +399,19 @@ private struct ProjectsCard: View {
     var body: some View {
         let rows = Array(report.projects.prefix(8))
         let top = rows.first?.seconds ?? 1
-        Card {
+        Group {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: L("Projects"), note: L("Found from the folder each file is in"))
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 28), GridItem(.flexible(), spacing: 28)], spacing: 10) {
                     ForEach(rows) { row in
                         VStack(spacing: 5) {
                             HStack(spacing: 8) {
-                                Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                                Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(Theme.muted)
                                 Text(row.label).lineLimit(1)
                                 Spacer(minLength: 8)
                                 Text(Fmt.duration(row.seconds)).foregroundStyle(Theme.muted)
                             }
-                            Meter(fraction: row.seconds / top, color: Theme.accent)
+                            Meter(fraction: row.seconds / top, color: Theme.muted.opacity(0.5))
                         }
                     }
                 }
@@ -458,7 +458,7 @@ private struct YearCalendarCard: View {
                                         model.pane = .overview
                                     } label: {
                                         RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                            .fill(day.total > 0 ? Theme.accent.opacity(0.22 + 0.78 * day.total / peak) : Theme.bg)
+                                            .fill(day.total > 0 ? Theme.brand.opacity(0.22 + 0.78 * day.total / peak) : Theme.bg)
                                             .aspectRatio(1, contentMode: .fit)
                                             .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous)
                                                 .strokeBorder(calendar.isDate(day.day, inSameDayAs: today) ? Theme.ink : .clear, lineWidth: 1.5))
@@ -491,7 +491,7 @@ private struct DeviceCard: View {
 
     var body: some View {
         let top = report.byDevice.first?.seconds ?? 1
-        Card {
+        Group {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: L("By Mac"))
                 ForEach(report.byDevice) { item in
@@ -505,7 +505,7 @@ private struct DeviceCard: View {
                                 .fontWeight(.semibold)
                                 .frame(width: 36, alignment: .trailing)
                         }
-                        Meter(fraction: item.seconds / top, color: Theme.accent)
+                        Meter(fraction: item.seconds / top, color: Theme.muted.opacity(0.5))
                     }
                 }
             }
@@ -520,7 +520,7 @@ private struct ListCard: View {
     let empty: String
 
     var body: some View {
-        Card {
+        Group {
             VStack(alignment: .leading, spacing: 0) {
                 SectionTitle(title: title).padding(.bottom, 8)
                 if rows.isEmpty {

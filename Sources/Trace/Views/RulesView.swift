@@ -19,43 +19,70 @@ struct RulesView: View {
             if showsForm || model.ruleDraft != nil {
                 NewRuleForm { showsForm = false; model.ruleDraft = nil }
             }
-            Fold {
-                Card(padding: .hv(20, 6)) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(rules) { rule in
-                            RuleRow(rule: rule, tag: model.tags.first { $0.id == rule.tagID }, hits: hits[rule.id ?? 0] ?? 0)
-                            Hairline()
-                        }
-                        Text(L("Activity that matches no rule stays untagged. You can tag single records by hand in the timeline."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.muted)
-                            .padding(.vertical, 12)
+            Fold(spacing: 36) {
+                VStack(alignment: .leading, spacing: 28) {
+                    ForEach(model.tags.filter { tag in rules.contains { $0.tagID == tag.id } }) { tag in
+                        group(tag, rules.filter { $0.tagID == tag.id })
                     }
+                    Text(L("Activity that matches no rule stays untagged. You can tag single records by hand in the timeline."))
+                        .font(TypeScale.caption)
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Card(padding: .hv(20, 18)) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        SectionTitle(title: L("Untagged activity"))
-                        Text(looseNote).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.bottom, 8)
-                        ForEach(loose.prefix(6)) { item in
-                            Hairline()
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(item.label).fontWeight(.semibold).lineLimit(1)
-                                    Text(Fmt.duration(item.seconds)).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                                }
-                                Spacer(minLength: 8)
-                                Button(L("Create rule")) { model.ruleDraft = (item.field, item.value) }
-                                    .buttonStyle(TRButtonStyle(kind: .bordered, height: 28))
-                                    .foregroundStyle(Theme.accent)
-                            }
-                            .padding(.vertical, 10)
-                        }
-                    }
-                }
-                .column(width: 320)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                untagged.column(min: 280, max: 340)
             }
         }
         .task(id: model.revision) { load() }
+    }
+
+    private func group(_ tag: Tag, _ rules: [Rule]) -> some View {
+        let total = rules.reduce(0) { $0 + (hits[$1.id ?? 0] ?? 0) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Swatch(tag, size: 10, round: true)
+                Text(tag.displayName).font(TypeScale.heading)
+                Text(String(format: L("%d rules"), rules.count)).font(TypeScale.caption).foregroundStyle(Theme.muted)
+                Spacer(minLength: 8)
+                if total > 0 {
+                    Text(String(format: L("%d matches this week"), total))
+                        .font(TypeScale.caption).monospacedDigit().foregroundStyle(Theme.muted)
+                }
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
+                    if index > 0 { Hairline().padding(.leading, 14) }
+                    RuleRow(rule: rule, tag: tag, hits: hits[rule.id ?? 0] ?? 0)
+                }
+            }
+            .padding(.horizontal, 4)
+            .raised(radius: 12)
+        }
+    }
+
+    private var untagged: some View {
+        Shelf(title: L("Untagged activity"), note: looseNote) {
+            if loose.isEmpty {
+                Label(L("Nothing to do here."), systemImage: "checkmark.circle")
+                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(loose.prefix(8).enumerated()), id: \.element.id) { index, item in
+                        if index > 0 { Hairline() }
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.label).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                                Text(Fmt.duration(item.seconds)).font(TypeScale.caption).foregroundStyle(Theme.muted)
+                            }
+                            Spacer(minLength: 8)
+                            Button(L("Create rule")) { model.ruleDraft = (item.field, item.value) }
+                                .buttonStyle(TRButtonStyle(kind: .bordered, height: 26))
+                        }
+                        .padding(.vertical, 9)
+                    }
+                }
+            }
+        }
     }
 
     private var looseNote: String {
@@ -87,20 +114,20 @@ private struct RuleRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(rule.field.displayName)
-                .font(.system(size: 12))
+                .font(TypeScale.caption)
                 .foregroundStyle(Theme.muted)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(Theme.bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            Text(rule.op.displayName).foregroundStyle(Theme.muted)
-            Text(rule.shortValue).font(Theme.mono).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+                .frame(width: 64, alignment: .leading)
+                .lineLimit(1)
+            Text(rule.op.displayName).font(TypeScale.caption).foregroundStyle(Theme.muted).fixedSize()
+            Text(rule.shortValue).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 .layoutPriority(1)
                 .help(rule.value)
-            Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.muted)
-            TagChip(tag: tag)
             Spacer(minLength: 8)
-            Text(String(format: L("%d matches this week"), hits)).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text(hits > 0 ? String(format: L("%d this week"), hits) : "–")
+                .font(TypeScale.caption).monospacedDigit()
+                .foregroundStyle(hits > 0 ? Theme.muted : Theme.faint)
                 .fixedSize()
+                .help(String(format: L("%d matches this week"), hits))
             Button { model.deleteRule(rule) } label: {
                 Image(systemName: "trash").font(.system(size: 11)).foregroundStyle(Theme.muted)
                     .frame(width: 24, height: 24).contentShape(Rectangle())
@@ -110,7 +137,9 @@ private struct RuleRow: View {
             .help(L("Delete rule"))
             .accessibilityLabel(L("Delete rule"))
         }
-        .padding(.vertical, 11)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 38)
+        .background(hovering ? Theme.hover : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {

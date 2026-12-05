@@ -4,6 +4,13 @@ import TraceCore
 enum AppLanguage: String, CaseIterable, Identifiable {
     case system, en, ru, zhHans = "zh-Hans"
     var id: String { rawValue }
+
+    /// Also takes the case name, "zhHans", which is easy to type by mistake.
+    init?(saved: String) {
+        if let language = AppLanguage(rawValue: saved) { self = language }
+        else if saved == "zhHans" { self = .zhHans }
+        else { return nil }
+    }
 }
 
 /// In-app localisation. Keys are the English strings; other languages live in
@@ -30,6 +37,16 @@ enum L10n {
         }
         table = Bundle.main.path(forResource: code, ofType: "lproj").flatMap(Bundle.init(path:))
     }
+
+    /// `key` in a language other than the one shown.
+    static func translate(_ key: String, to language: String) -> String {
+        guard language != "en", let path = Bundle.main.path(forResource: language, ofType: "lproj"),
+              let bundle = Bundle(path: path) else { return key }
+        return bundle.localizedString(forKey: key, value: key, table: nil)
+    }
+
+    /// The languages Trace speaks, with each one's name in itself.
+    static let languages: [(code: String, name: String)] = [("zh-Hans", "简体中文"), ("en", "English"), ("ru", "Русский")]
 }
 
 func L(_ key: String) -> String {
@@ -143,7 +160,7 @@ enum Fmt {
 
 extension Tag {
     /// Preset tags are stored with English names and translated for display.
-    var displayName: String { isPreset ? L(name) : name }
+    var displayName: String { name(in: L10n.code) ?? (isPreset ? L(name) : name) }
 }
 
 func tagName(_ tag: Tag?) -> String {

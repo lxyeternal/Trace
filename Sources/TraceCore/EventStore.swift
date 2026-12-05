@@ -138,6 +138,21 @@ public final class EventStore: @unchecked Sendable {
                 t.column("device", .text).notNull().defaults(to: "")
             }
         }
+        migrator.registerMigration("v7") { db in
+            try db.alter(table: "tag") { t in t.add(column: "names", .text) }
+            // A renamed preset showed its new name in every language. Keep
+            // that name for the language it is written in, and let the
+            // others show the preset's own name again.
+            let defaults = Dictionary(uniqueKeysWithValues: Presets.all.map { ($0.key, $0.name) })
+            for row in try Row.fetchAll(db, sql: "SELECT id, key, name FROM tag WHERE key IS NOT NULL") {
+                let key: String = row["key"], name: String = row["name"]
+                guard let original = defaults[key], name != original else { continue }
+                let names = [Tag.language(of: name): name]
+                let json = String(data: try JSONEncoder().encode(names), encoding: .utf8)
+                try db.execute(sql: "UPDATE tag SET name = ?, names = ? WHERE id = ?",
+                               arguments: [original, json, row["id"] as Int64])
+            }
+        }
         return migrator
     }
 
@@ -287,12 +302,23 @@ public final class EventStore: @unchecked Sendable {
         }
     }
 
-    public func renameTag(id: Int64, to name: String) throws {
+    /// Names the tag in one language. An empty name, or a preset's own
+    /// name, removes that language's name. A custom tag named in only one
+    /// language takes the name as its name in every language.
+    public func renameTag(id: Int64, to name: String, language: String, presetName: String? = nil) throws {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
         try db.write { db in
             guard var tag = try Tag.fetchOne(db, key: id) else { return }
-            tag.name = trimmed
+            var names = tag.names ?? [:]
+            if trimmed.isEmpty || trimmed == presetName {
+                names[language] = nil
+            } else if !tag.isPreset, names.keys.allSatisfy({ $0 == language }) {
+                tag.name = trimmed
+                names[language] = nil
+            } else {
+                names[language] = trimmed
+            }
+            tag.names = names.isEmpty ? nil : names
             try tag.update(db)
             try Self.touchTagging(db)
         }
@@ -686,7 +712,8 @@ public final class EventStore: @unchecked Sendable {
                                          sortOrder: tag.sortOrder,
                                          rules: (rules[tag.id ?? 0] ?? []).map { .init(field: $0.field, op: $0.op, value: $0.value) },
                                          role: tag.role,
-                                         goal: goals[tag.id ?? 0].map { .init(kind: $0.kind, minutes: $0.minutes) })
+                                         goal: goals[tag.id ?? 0].map { .init(kind: $0.kind, minutes: $0.minutes) },
+                                         names: tag.names)
             }
             return TaggingSnapshot(updated: Date(timeIntervalSince1970: seconds), tags: tags)
         }
@@ -709,6 +736,8 @@ public final class EventStore: @unchecked Sendable {
                 tag.enabled = entry.enabled
                 tag.sortOrder = entry.sortOrder
                 if let role = entry.role { tag.role = role }
+                // A Mac on an older version sends no names; keep what is here.
+                if let names = entry.names { tag.names = names.isEmpty ? nil : names }
                 try tag.save(db)
                 guard let tagID = tag.id else { continue }
                 try db.execute(sql: "DELETE FROM goal WHERE tagID = ?", arguments: [tagID])

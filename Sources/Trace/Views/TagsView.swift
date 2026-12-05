@@ -12,7 +12,7 @@ struct TagsView: View {
     @State private var stats = TagWeekStats()
     @State private var showsForm = false
 
-    private let columns = [GridItem(.adaptive(minimum: 230), spacing: 12, alignment: .top)]
+    private let columns = [GridItem(.adaptive(minimum: 250), spacing: 16, alignment: .top)]
 
     var body: some View {
         let presets = model.tags.filter(\.isPreset)
@@ -25,22 +25,22 @@ struct TagsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(title: L("Preset tags"),
                              note: L("Matched from the category each app declares to macOS and from well-known sites"))
-                LazyVGrid(columns: columns, spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 16) {
                     ForEach(presets) { tag in TagCard(tag: tag, stats: stats) }
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(title: L("Custom tags"),
                              note: L("Name it, pick a colour, apply it by hand or add a rule to apply it automatically"))
-                LazyVGrid(columns: columns, spacing: 12) {
+                LazyVGrid(columns: columns, spacing: 16) {
                     ForEach(customs) { tag in TagCard(tag: tag, stats: stats) }
                     Button { showsForm = true } label: {
                         Text(L("New tag"))
                             .fontWeight(.semibold)
                             .foregroundStyle(Theme.accent)
-                            .frame(maxWidth: .infinity, minHeight: 124)
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+                            .frame(maxWidth: .infinity, minHeight: 150)
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(Theme.faint, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -77,7 +77,6 @@ private struct TagCard: View {
     @State private var editsSources = false
     @State private var renames = false
     @State private var deletes = false
-    @State private var newName = ""
 
     private var rules: [Rule] { model.rules.filter { $0.tagID == tag.id } }
     private var goal: Goal? { model.goals.first { $0.tagID == tag.id } }
@@ -90,17 +89,22 @@ private struct TagCard: View {
         .foregroundStyle(Theme.muted)
         .padding(.horizontal, 7)
         .frame(height: 20)
-        .background(Theme.bg, in: Capsule())
+        .background(Theme.fill, in: Capsule())
         .contentShape(Capsule())
     }
 
     var body: some View {
         let id = tag.id ?? 0
-        Card(padding: .hv(16, 14)) {
-            VStack(alignment: .leading, spacing: 8) {
+        Card(padding: .hv(18, 16)) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Swatch(tag, size: 12, round: true)
-                    Text(tag.displayName).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                    Button { renames = true } label: {
+                        Text(tag.displayName).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Rename…"))
+                    .accessibilityLabel(String(format: L("Rename %@"), tag.displayName))
                     Spacer()
                     if tag.isPreset {
                         Toggle(tag.displayName, isOn: Binding(get: { tag.enabled }, set: { model.setTag(tag, enabled: $0) }))
@@ -109,7 +113,7 @@ private struct TagCard: View {
                             .labelsHidden()
                     }
                     Menu {
-                        Button(L("Rename…")) { newName = tag.displayName; renames = true }
+                        Button(L("Rename…")) { renames = true }
                         Button(L("Apps and sites…")) { editsSources = true }
                         Button(L("Edit rules")) { model.pane = .rules }
                         if !tag.isPreset {
@@ -130,11 +134,18 @@ private struct TagCard: View {
                     .fixedSize()
                     .accessibilityLabel(String(format: L("Edit tag %@"), tag.displayName))
                 }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(Fmt.duration(stats.seconds[id] ?? 0)).font(TypeScale.figure)
+                    Text(L("This week")).font(TypeScale.caption).foregroundStyle(Theme.muted)
+                }
+                .accessibilityElement(children: .combine)
                 Text(ruleSummary)
-                    .font(.system(size: 12))
+                    .font(TypeScale.caption)
                     .foregroundStyle(Theme.muted)
                     .lineLimit(2)
-                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
+                    .lineSpacing(2)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
+                    .help(ruleSummary)
                 HStack(spacing: 6) {
                     Menu {
                         ForEach(TagRole.allCases, id: \.self) { role in
@@ -155,24 +166,14 @@ private struct TagCard: View {
                     .popover(isPresented: $editsGoal) {
                         GoalEditor(tag: tag) { editsGoal = false }.environmentObject(model)
                     }
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
+                    Text(footnote).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
                 }
-                Hairline()
-                HStack {
-                    Text(footnote).foregroundStyle(Theme.muted)
-                    Spacer()
-                    Text(L("This week") + " " + Fmt.duration(stats.seconds[id] ?? 0)).fontWeight(.semibold)
-                }
-                .font(.system(size: 12))
             }
             .opacity(tag.enabled ? 1 : 0.5)
         }
         .sheet(isPresented: $editsSources) { TagSourcesSheet(tag: tag).environmentObject(model) }
-        .alert(L("Rename tag"), isPresented: $renames) {
-            TextField(L("Name"), text: $newName)
-            Button(L("Save")) { model.renameTag(tag, to: newName) }
-            Button(L("Cancel"), role: .cancel) {}
-        }
+        .sheet(isPresented: $renames) { TagNameEditor(tag: tag).environmentObject(model) }
         .confirmationDialog(String(format: L("Delete the tag %@?"), tag.displayName), isPresented: $deletes) {
             Button(L("Delete"), role: .destructive) { model.deleteTag(tag) }
             Button(L("Cancel"), role: .cancel) {}
@@ -344,6 +345,74 @@ struct RuleFields: View {
                 .frame(minWidth: 140, maxWidth: .infinity)
                 .frame(height: 32)
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
+        }
+    }
+}
+
+
+/// A tag's name in each language Trace speaks. The language on screen comes
+/// first; the others are optional and fall back to it, or for a preset to
+/// its own translation.
+struct TagNameEditor: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let tag: Tag
+    @State private var names: [String: String] = [:]
+
+    private var languages: [(code: String, name: String)] {
+        L10n.languages.sorted { ($0.code == L10n.code ? 0 : 1) < ($1.code == L10n.code ? 0 : 1) }
+    }
+
+    /// What a language shows when its field is left empty.
+    private func fallback(_ code: String) -> String {
+        if tag.isPreset { return L10n.translate(tag.name, to: code) }
+        let here = names[L10n.code]?.trimmingCharacters(in: .whitespaces) ?? ""
+        return here.isEmpty ? tag.name : here
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("Rename tag")).font(.system(size: 17, weight: .semibold))
+                Text(L("Give it a name in each language you use. A language left empty shows the name below it."))
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(languages, id: \.code) { language in
+                    HStack(spacing: 12) {
+                        Text(language.name)
+                            .foregroundStyle(language.code == L10n.code ? Theme.ink : Theme.muted)
+                            .frame(width: 76, alignment: .leading)
+                        TextField(fallback(language.code), text: Binding(
+                            get: { names[language.code] ?? "" },
+                            set: { names[language.code] = $0 }))
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button(L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Save")) { save(); dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 400)
+        .onAppear {
+            for language in L10n.languages {
+                names[language.code] = tag.name(in: language.code) ?? (language.code == L10n.code ? tag.displayName : "")
+            }
+        }
+    }
+
+    private func save() {
+        // The language on screen first: for a custom tag it may become the
+        // name every other language falls back to.
+        for language in languages {
+            let new = (names[language.code] ?? "").trimmingCharacters(in: .whitespaces)
+            let old = tag.name(in: language.code) ?? (language.code == L10n.code ? tag.displayName : "")
+            if new != old { model.renameTag(tag, to: new, language: language.code) }
         }
     }
 }

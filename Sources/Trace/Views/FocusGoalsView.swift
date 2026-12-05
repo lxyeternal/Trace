@@ -25,18 +25,28 @@ struct GoalsCard: View {
     @EnvironmentObject private var model: AppModel
     /// On the overview: adds a way to the Focus page.
     var showsFocusLink = false
+    /// On a card of its own, or flat on the page.
+    var raised = true
     @State private var editing: Tag?
     @State private var adding = false
 
     var body: some View {
-        Card(padding: .hv(20, 14)) {
+        if raised {
+            Card(padding: .hv(20, 16)) { content }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    Text(L("Goals")).font(.system(size: 14, weight: .semibold))
+                    Text(L("Goals")).font(TypeScale.heading)
                         .help(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
                     Spacer(minLength: 0)
                     Button(model.goals.isEmpty ? L("Set a daily goal") : L("Add goal")) { adding = true }
-                        .buttonStyle(TRButtonStyle(kind: model.goals.isEmpty ? .prominent : .bordered, height: 28))
+                        .buttonStyle(TRButtonStyle(kind: raised ? (model.goals.isEmpty ? .prominent : .bordered) : .link,
+                                                   height: raised ? 28 : 20))
                         .popover(isPresented: $adding) {
                             GoalEditor(tag: nil) { adding = false }.environmentObject(model)
                         }
@@ -59,9 +69,13 @@ struct GoalsCard: View {
                             }
                         }
                     }
+                } else if !raised {
+                    Text(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
+                        .font(TypeScale.caption).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -79,7 +93,7 @@ private struct GoalRing: View {
         let streak = model.streak(for: goal)
         HStack(spacing: 10) {
             ZStack {
-                Circle().stroke(Theme.bg, lineWidth: 6)
+                Circle().stroke(Theme.fill, lineWidth: 6)
                 Circle().trim(from: 0, to: max(fraction, 0.002))
                     .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
@@ -194,9 +208,9 @@ struct FocusCard: View {
         let scale = DayScale(day: model.day, first: model.summary.first, last: model.summary.last)
         let hours = Array(scale.hours.lowerBound..<scale.hours.upperBound)
         let peak = max(focus.switchesByHour.values.max() ?? 0, 1)
-        Card {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: L("Focus"), note: L("Deep work: 25 minutes or more of focus work in one go"))
+        Shelf(title: L("Focus"), note: L("Deep work: 25 minutes or more of focus work in one go")) {
+            Well(padding: .hv(20, 16)) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 8) {
                     stat(L("Deep work"), Fmt.duration(focus.deepSeconds),
                          focus.deepCount == 0 ? L("none yet")
@@ -218,7 +232,7 @@ struct FocusCard: View {
                             let count = focus.switchesByHour[hour] ?? 0
                             VStack(spacing: 3) {
                                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                    .fill(count == 0 ? Theme.bg : Theme.accent.opacity(0.35 + 0.65 * Double(count) / Double(peak)))
+                                    .fill(count == 0 ? Theme.fill : Theme.brand.opacity(0.35 + 0.65 * Double(count) / Double(peak)))
                                     .frame(height: max(3, 36 * CGFloat(count) / CGFloat(peak)))
                                 Text(hour % 2 == 0 ? String(format: "%02d", hour) : " ")
                                     .font(.system(size: 10)).foregroundStyle(Theme.muted).fixedSize()
@@ -249,17 +263,12 @@ struct FocusCard: View {
                     }
                 }
             }
+            }
         }
     }
 
     private func stat(_ title: String, _ value: String, _ note: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
-            Text(value).font(.system(size: 20, weight: .bold)).tracking(-0.2).lineLimit(1).minimumScaleFactor(0.7)
-            if !note.isEmpty {
-                Text(note).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
-            }
-        }
+        Stat(title: title, value: value, detail: note)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }

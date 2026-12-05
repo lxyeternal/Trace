@@ -18,7 +18,7 @@ struct MenuBarView: View {
     private var state: (title: String, color: Color) {
         if watcher.isPaused { return (L("Paused"), Palette.color(3)) }
         if watcher.isIdle { return (L("Away"), Theme.muted) }
-        return (L("Recording"), Theme.accent)
+        return (L("Recording"), Theme.live)
     }
 
     /// What else is going on besides the app in front: calls, sound, windows
@@ -35,8 +35,8 @@ struct MenuBarView: View {
         let sound = watcher.background.filter { $0.layer == .audio }.map(\.appName)
         let showing = watcher.open.filter { $0.isShowing && $0.bundleID != front }.map(\.appName)
         let hidden = watcher.open.filter { !$0.isShowing && $0.bundleID != front }.map(\.appName)
-        if !calls.isEmpty { lines.append(("phone.fill", Theme.accent, L("On a call"), names(calls))) }
-        if !sound.isEmpty { lines.append(("speaker.wave.2.fill", Theme.accent, L("Playing sound"), names(sound))) }
+        if !calls.isEmpty { lines.append(("phone.fill", Theme.muted, L("On a call"), names(calls))) }
+        if !sound.isEmpty { lines.append(("speaker.wave.2.fill", Theme.muted, L("Playing sound"), names(sound))) }
         if !showing.isEmpty { lines.append(("macwindow", Theme.muted, L("On screen"), names(showing))) }
         if !hidden.isEmpty { lines.append(("square.stack.3d.down.right", Theme.muted, L("Out of sight"), names(hidden))) }
         return lines
@@ -54,21 +54,12 @@ struct MenuBarView: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(L("Tracked today")).font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text(Fmt.duration(summary.total)).font(.system(size: 28, weight: .bold)).tracking(-0.5)
+                    Text(Fmt.duration(summary.total)).font(TypeScale.display(30)).tracking(-0.6)
                 }
                 if summary.total > 0 {
-                    GeometryReader { geo in
-                        let usable = geo.size.width - CGFloat(max(summary.byTag.count - 1, 0)) * 2
-                        HStack(spacing: 2) {
-                            ForEach(summary.byTag) { total in
-                                Rectangle().fill(Palette.color(total.tag))
-                                    .frame(width: max(2, usable * total.seconds / summary.total))
-                            }
-                        }
-                    }
-                    .frame(height: 6)
-                    .clipShape(Capsule())
-                    .accessibilityHidden(true)
+                    DayTrace(scale: DayScale(day: model.day, first: summary.first, last: summary.last),
+                             blocks: model.blocks, now: model.isToday ? Date() : nil, height: 18)
+                        .padding(.top, 4)
                     VStack(spacing: 5) {
                         ForEach(summary.byTag.prefix(3)) { total in
                             HStack(spacing: 8) {
@@ -94,7 +85,7 @@ struct MenuBarView: View {
                         Text(current.headline).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
                         if let since = watcher.currentSince {
-                            Text(Fmt.duration(max(0, Date().timeIntervalSince(since)))).foregroundStyle(.secondary)
+                            Text(Fmt.duration(max(60, Date().timeIntervalSince(since)))).foregroundStyle(.secondary)
                         }
                     }
                 } else {

@@ -19,10 +19,10 @@ struct FocusView: View {
                     Button(L("Back to today")) { model.goToToday() }.buttonStyle(.trLink)
                 }
             }
-            Fold {
-                SessionCard().column(min: 380, max: 460)
-                VStack(spacing: 12) {
-                    GoalsCard()
+            Fold(spacing: 32) {
+                SessionCard().column(min: 360, max: 440)
+                VStack(spacing: 32) {
+                    GoalsCard(raised: false)
                     SessionListCard()
                 }
             }
@@ -40,7 +40,7 @@ private struct SessionCard: View {
     private let lengths: [Int?] = [nil, 25, 50, 60, 120]
 
     var body: some View {
-        Card(padding: .hv(20, 18)) {
+        Card {
             if let session = model.running, let tag = model.tags.first(where: { $0.id == session.tagID }) {
                 running(session, tag)
             } else {
@@ -148,7 +148,7 @@ private struct SessionListCard: View {
 
     var body: some View {
         let sessions = model.daySessions
-        Card {
+        Group {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     SectionTitle(title: model.isToday ? L("Today's sessions") : L("Sessions that day"))
@@ -200,7 +200,7 @@ private struct SessionListCard: View {
                 Badge(text: model.deviceName(forDevice: session.device))
             }
             if session.isRunning {
-                Text(L("running")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                Text(L("running")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.live)
             }
             Spacer(minLength: 8)
             Text(Fmt.duration(session.duration(at: model.clock))).fontWeight(.semibold)
