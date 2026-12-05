@@ -62,7 +62,16 @@ enum Screenshots {
                 return
             }
             NSApp.activate(ignoringOtherApps: true)
-            window.setContentSize(NSSize(width: 1320, height: 860))
+            // `--shot-size 941x700` checks a layout at another window size;
+            // `--no-sidebar` does so with the sidebar folded away.
+            var size = NSSize(width: 1320, height: 860)
+            if let at = args.firstIndex(of: "--shot-size"), at + 1 < args.count {
+                let parts = args[at + 1].split(separator: "x").compactMap { Double($0) }
+                if parts.count == 2 { size = NSSize(width: parts[0], height: parts[1]) }
+            }
+            let sidebarWasHidden = model.sidebarHidden
+            model.sidebarHidden = args.contains("--no-sidebar")
+            window.setContentSize(size)
             window.center()
             let language = model.language
             for shot in shots {
@@ -85,6 +94,8 @@ enum Screenshots {
                     try? data.write(to: folder.appendingPathComponent("\(name).png"))
                 }
             }
+            // The setting is kept between launches; leave it as it was found.
+            model.sidebarHidden = sidebarWasHidden
             NSApp.terminate(nil)
         }
     }

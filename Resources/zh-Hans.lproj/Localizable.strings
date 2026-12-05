@@ -495,3 +495,15 @@
 "e.g. Meetings" = "例如：开会";
 "e.g. meet.google.com" = "例如 meet.google.com";
 "to" = "到";
+
+/* 菜单 */
+"Find" = "查找";
+"Previous Day" = "前一天";
+"Next Day" = "后一天";
+"Go to Today" = "回到今天";
+"Show Sidebar" = "显示边栏";
+"Hide Sidebar" = "隐藏边栏";
+"Start Session" = "开始时段";
+"Stop Session" = "结束时段";
+"Pause Recording" = "暂停记录";
+"Resume Recording" = "继续记录";

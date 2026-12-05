@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Menus and shortcuts**: the pages are in the View menu with Command-1 to Command-6, next to Previous Day (Command-[), Next Day (Command-]) and Go to Today (Command-T). Command-F goes to the search field. A new Sessions menu starts and stops a session and pauses recording (Shift-Command-P).
+- **Narrower window**: the sidebar can be hidden from its own button, the View menu or Control-Command-S, and the window can be as narrow as 720 points; rows of cards fold into one column when there is no room for two.
+- **VoiceOver**: charts read out their values. Every hour, day, month and block of the timeline is an item of its own with its time per tag, instead of the whole chart being one unnamed picture.
+- **Fixed**: the hour labels under "App switches per hour" were 9 points, below the smallest size macOS text should have; they are 10 now.
 - **Command line**: Trace.app now contains `trace`, a read-only tool for a terminal or a script. `trace report`, `trace events`, `trace sessions` and `trace tags` answer for today or any period, as text, JSON or CSV, and can be narrowed to a tag, an app or a project. See the README for how to link it into your `PATH`.
 
 ## 0.4.2

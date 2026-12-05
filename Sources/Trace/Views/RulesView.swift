@@ -19,7 +19,7 @@ struct RulesView: View {
             if showsForm || model.ruleDraft != nil {
                 NewRuleForm { showsForm = false; model.ruleDraft = nil }
             }
-            HStack(alignment: .top, spacing: 12) {
+            Fold {
                 Card(padding: .hv(20, 6)) {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(rules) { rule in
@@ -52,7 +52,7 @@ struct RulesView: View {
                         }
                     }
                 }
-                .frame(width: 320)
+                .column(width: 320)
             }
         }
         .task(id: model.revision) { load() }

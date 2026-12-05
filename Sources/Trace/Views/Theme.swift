@@ -100,26 +100,42 @@ struct PageHeader<Leading: View, Trailing: View>: View {
     var pill: String = ""
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        HStack(spacing: 12) {
-            leading
-            Text(title).font(.system(size: 22, weight: .bold)).tracking(-0.4).lineLimit(1).help(hint)
-            if !pill.isEmpty {
-                Text(pill)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(Theme.soft, in: Capsule())
+        // One row when everything fits; otherwise the controls move to a
+        // row of their own instead of squeezing the title.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                heading
+                Spacer(minLength: 12)
+                trailing
             }
-            if !subtitle.isEmpty {
-                Text(subtitle).foregroundStyle(Theme.muted).lineLimit(1)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) { heading }
+                HStack(spacing: 12) { trailing }
             }
-            Spacer(minLength: 12)
-            trailing
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: 30)
+    }
+
+    @ViewBuilder private var heading: some View {
+        // With the sidebar folded away, this is the way back to it.
+        if model.sidebarHidden { SidebarToggle().padding(.trailing, -6) }
+        leading
+        Text(title).font(.system(size: 22, weight: .bold)).tracking(-0.4).lineLimit(1).help(hint)
+        if !pill.isEmpty {
+            Text(pill)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Theme.soft, in: Capsule())
+        }
+        if !subtitle.isEmpty {
+            Text(subtitle).foregroundStyle(Theme.muted).lineLimit(1)
+        }
     }
 }
 
@@ -185,6 +201,9 @@ struct SearchField: View {
     @Binding var text: String
     let placeholder: String
     var width: CGFloat = 170
+    /// Set to true from outside to move the keyboard here, e.g. for Command-F.
+    var wantsFocus: Binding<Bool>?
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -192,6 +211,15 @@ struct SearchField: View {
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .frame(width: width)
+                .focused($focused)
+                .onChange(of: wantsFocus?.wrappedValue ?? false, initial: true) { _, wanted in
+                    guard wanted else { return }
+                    // A field that has only just appeared cannot take focus yet.
+                    DispatchQueue.main.async {
+                        focused = true
+                        wantsFocus?.wrappedValue = false
+                    }
+                }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
@@ -400,6 +428,16 @@ struct PillColumn: View {
     }
 }
 
+/// Words for what a chart shows, for people who cannot see it.
+enum Accessible {
+    /// "Development 45m; Study 15m", or the zero duration when there is nothing.
+    static func breakdown(_ parts: [(tag: Tag?, seconds: TimeInterval)]) -> String {
+        let shown = parts.filter { $0.seconds >= 1 }.sorted { $0.seconds > $1.seconds }
+        guard !shown.isEmpty else { return Fmt.duration(0) }
+        return shown.map { "\(tagName($0.tag)) \(Fmt.duration($0.seconds))" }.joined(separator: "; ")
+    }
+}
+
 /// One horizontal lane of a day: blocks placed by start and length.
 struct Lane: View {
     struct Piece: Identifiable {
@@ -427,12 +465,15 @@ struct Lane: View {
                         .offset(x: geo.size.width * piece.start)
                         .help(piece.tip)
                         .onTapGesture { onSelect?(piece.id) }
+                        .accessibilityElement()
+                        .accessibilityLabel(piece.tip)
                 }
             }
         }
         .frame(height: height)
         .background(Theme.bg)
         .clipShape(RoundedRectangle(cornerRadius: radius + 1, style: .continuous))
+        .accessibilityElement(children: .contain)
     }
 }
 

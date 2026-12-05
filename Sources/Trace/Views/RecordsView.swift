@@ -47,6 +47,7 @@ struct RecordsView: View {
 
     @State private var opened: Set<Date> = []
     @State private var collapsed: Set<Date> = []
+    @Environment(\.pageWidth) private var pageWidth
 
     private var isFiltered: Bool {
         model.tagFilter != nil || !model.query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -60,7 +61,12 @@ struct RecordsView: View {
             ?? blocks.last
 
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
+            // Folded, the details of the selected record come first: below a
+            // long list they would be out of sight.
+            if pageWidth < 860, selected != nil {
+                Inspector(event: selected, blocks: blocks)
+            }
+            Fold {
                 VStack(spacing: 12) {
                     if let current {
                         DayStripCard(blocks: blocks, current: current)
@@ -81,7 +87,9 @@ struct RecordsView: View {
                         }
                     }
                 }
-                Inspector(event: selected, blocks: blocks).frame(width: 320)
+                if pageWidth >= 860 {
+                    Inspector(event: selected, blocks: blocks).frame(width: 320)
+                }
             }
         }
     }

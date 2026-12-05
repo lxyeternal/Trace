@@ -221,14 +221,17 @@ struct FocusCard: View {
                                     .fill(count == 0 ? Theme.bg : Theme.accent.opacity(0.35 + 0.65 * Double(count) / Double(peak)))
                                     .frame(height: max(3, 36 * CGFloat(count) / CGFloat(peak)))
                                 Text(hour % 2 == 0 ? String(format: "%02d", hour) : " ")
-                                    .font(.system(size: 9)).foregroundStyle(Theme.muted).fixedSize()
+                                    .font(.system(size: 10)).foregroundStyle(Theme.muted).fixedSize()
                             }
                             .frame(maxWidth: .infinity)
                             .help("\(String(format: "%02d:00", hour)) · \(count)")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(String(format: "%02d:00", hour))
+                            .accessibilityValue("\(count)")
                         }
                     }
                     .frame(height: 52, alignment: .bottom)
-                    .accessibilityElement(children: .ignore)
+                    .accessibilityElement(children: .contain)
                     .accessibilityLabel(L("App switches per hour"))
                 }
                 if !focus.interrupters.isEmpty {

@@ -64,9 +64,9 @@ struct ReportsView: View {
                 if let review {
                     ReviewCard(review: review, period: period)
                 }
-                HStack(alignment: .top, spacing: 12) {
+                Fold {
                     TrendCard(report: report, period: period, previousTotal: previousTotal)
-                    TagSummaryCard(report: report).frame(minWidth: 300, maxWidth: 380)
+                    TagSummaryCard(report: report).column(min: 300, max: 380)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 if period == .year {
@@ -76,7 +76,7 @@ struct ReportsView: View {
                 if !report.projects.isEmpty {
                     ProjectsCard(report: report)
                 }
-                HStack(alignment: .top, spacing: 12) {
+                Fold(below: 700) {
                     if report.byDevice.count > 1 {
                         DeviceCard(report: report)
                     }
@@ -121,6 +121,8 @@ private struct TrendCard: View {
     private struct Column: Identifiable {
         let id: Int
         let label: String
+        /// The day or month in full, read out by VoiceOver.
+        let name: String
         let total: TimeInterval
         let byTag: [(tag: Tag?, seconds: TimeInterval)]
         let isNow: Bool
@@ -136,7 +138,8 @@ private struct TrendCard: View {
                 for day in days {
                     for t in day.byTag { tags[t.id] = (t.tag, (tags[t.id]?.1 ?? 0) + t.seconds) }
                 }
-                return Column(id: month, label: symbols[month - 1], total: days.reduce(0) { $0 + $1.total },
+                return Column(id: month, label: symbols[month - 1], name: symbols[month - 1],
+                              total: days.reduce(0) { $0 + $1.total },
                               byTag: tags.values.map { ($0.0, $0.1) },
                               isNow: days.contains { calendar.isDateInToday($0.day) })
             }
@@ -144,7 +147,7 @@ private struct TrendCard: View {
         return report.days.enumerated().map { index, day in
             let number = calendar.component(.day, from: day.day)
             let label = period == .week ? Fmt.weekday(day.day) : (number == 1 || number % 5 == 0 ? "\(number)" : "")
-            return Column(id: index, label: label, total: day.total,
+            return Column(id: index, label: label, name: Fmt.day(day.day), total: day.total,
                           byTag: day.byTag.map { ($0.tag, $0.seconds) }, isNow: calendar.isDateInToday(day.day))
         }
     }
@@ -200,9 +203,12 @@ private struct TrendCard: View {
                         }
                         .frame(maxWidth: .infinity)
                         .help(column.total > 0 ? Fmt.duration(column.total) : "")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(column.name)
+                        .accessibilityValue(Accessible.breakdown(column.byTag))
                     }
                 }
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel(title)
             }
         }
@@ -267,6 +273,11 @@ private struct HeatCard: View {
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 20)
                                         .help("\(symbols[weekday - 1]) \(String(format: "%02d:00", hour)) · \(Fmt.duration(seconds))")
+                                        .accessibilityElement()
+                                        .accessibilityLabel("\(symbols[weekday - 1]) \(String(format: "%02d:00", hour))")
+                                        .accessibilityValue(Fmt.duration(seconds))
+                                        // Empty hours would only be noise to step through.
+                                        .accessibilityHidden(seconds < 1)
                                 }
                             }
                         }
@@ -281,9 +292,10 @@ private struct HeatCard: View {
                         }
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.muted)
+                        .accessibilityHidden(true)
                     }
                 }
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel(L("Active hours"))
             }
         }
@@ -455,6 +467,8 @@ private struct YearCalendarCard: View {
                                     .disabled(isFuture)
                                     .opacity(isFuture ? 0.4 : 1)
                                     .help("\(Fmt.day(day.day)) · \(Fmt.duration(day.total))")
+                                    .accessibilityLabel(Fmt.day(day.day))
+                                    .accessibilityValue(Fmt.duration(day.total))
                                 } else {
                                     Color.clear.aspectRatio(1, contentMode: .fit)
                                 }

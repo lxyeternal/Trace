@@ -16,19 +16,19 @@ struct OverviewView: View {
                     .frame(minHeight: 420)
                 }
             } else {
-                HStack(alignment: .top, spacing: 12) {
-                    HeroCard().frame(minWidth: 340, maxWidth: 440)
+                Fold(below: 780) {
+                    HeroCard().column(min: 340, max: 440, below: 780)
                     HourlyCard()
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 GoalsCard(showsFocusLink: true)
                 DayLanesCard()
-                HStack(alignment: .top, spacing: 12) {
+                Fold {
                     VStack(spacing: 12) {
                         FocusCard()
                         TopAppsCard()
                     }
-                    .frame(minWidth: 300, maxWidth: 400)
+                    .column(min: 300, max: 400)
                     ActivityCard()
                 }
             }
@@ -52,7 +52,7 @@ struct OverviewView: View {
                           if span == .week { model.showReport(.week) }
                           if span == .month { model.showReport(.month) }
                       }))
-            SearchField(text: $model.query, placeholder: L("Search activity"), width: 150)
+            SearchField(text: $model.query, placeholder: L("Search activity"), width: 150, wantsFocus: $model.wantsSearch)
         }
     }
 }
@@ -93,7 +93,11 @@ private struct HeroCard: View {
                         }
                     }
                     .frame(width: 132, height: 132)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(L("Share of the day by tag"))
+                    .accessibilityValue(summary.byTag.map { total in
+                        "\(tagName(total.tag)) \(Int((total.seconds / max(summary.total, 1) * 100).rounded()))%, \(Fmt.duration(total.seconds))"
+                    }.joined(separator: "; "))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(model.isToday ? L("Tracked today") : L("Tracked"))
@@ -155,10 +159,13 @@ private struct HourlyCard: View {
                         }
                         .frame(maxWidth: .infinity)
                         .help("\(String(format: "%02d:00", hour)) · \(Fmt.duration((byHour[hour] ?? []).reduce(0) { $0 + $1.seconds }))")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(String(format: "%02d:00", hour))
+                        .accessibilityValue(Accessible.breakdown((byHour[hour] ?? []).map { ($0.tag, $0.seconds) }))
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .bottom)
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel(L("Tracked time per hour, stacked by tag"))
             }
         }

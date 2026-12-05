@@ -10,7 +10,8 @@ struct TraceApp: App {
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.watcher)
-                .frame(minWidth: 1080, minHeight: 680)
+                .frame(minWidth: WindowMetrics.pageMinWidth + (model.sidebarHidden ? 0 : WindowMetrics.sidebarWidth + 1),
+                       minHeight: 600)
                 // Rebuild the whole tree when the language changes so every
                 // string is looked up again.
                 .id(model.language)
@@ -19,6 +20,7 @@ struct TraceApp: App {
         .defaultSize(width: 1360, height: 900)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            TraceCommands(model: model, watcher: model.watcher)
             CommandGroup(replacing: .help) {
                 Button(L("Show the guide")) {
                     AppDelegate.shared?.showMain()
@@ -42,6 +44,62 @@ struct TraceApp: App {
                 .environmentObject(model)
                 .environmentObject(model.watcher)
                 .id(model.language)
+        }
+    }
+}
+
+/// The app's own menus. Everything a page offers with a button is here too,
+/// so that it can be found and done from the keyboard.
+private struct TraceCommands: Commands {
+    @ObservedObject var model: AppModel
+    @ObservedObject var watcher: ActivityWatcher
+
+    /// Commands about a page need the window that shows it.
+    private func show(_ pane: Pane) {
+        AppDelegate.shared?.showMain()
+        model.pane = pane
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .textEditing) {
+            Button(L("Find")) {
+                AppDelegate.shared?.showMain()
+                model.find()
+            }
+            .keyboardShortcut("f")
+        }
+        CommandGroup(before: .toolbar) {
+            ForEach(Array(Pane.allCases.enumerated()), id: \.element) { index, pane in
+                Button(pane.title) { show(pane) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+            }
+            Divider()
+            Button(L("Previous Day")) { model.shiftDay(-1) }
+                .keyboardShortcut("[")
+                .disabled(!model.showsDay)
+            Button(L("Next Day")) { model.shiftDay(1) }
+                .keyboardShortcut("]")
+                .disabled(!model.showsDay || model.isToday)
+            Button(L("Go to Today")) { model.goToToday() }
+                .keyboardShortcut("t")
+                .disabled(!model.showsDay || model.isToday)
+            Divider()
+            Button(model.sidebarHidden ? L("Show Sidebar") : L("Hide Sidebar")) { model.sidebarHidden.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+            Divider()
+        }
+        CommandMenu(L("Sessions")) {
+            Menu(L("Start Session")) {
+                ForEach(model.tags.filter(\.enabled)) { tag in
+                    Button(tag.displayName) { model.startSession(tag, minutes: nil) }
+                }
+            }
+            .disabled(model.isDemo)
+            Button(L("Stop Session")) { model.stopSession() }
+                .disabled(model.running == nil)
+            Divider()
+            Button(watcher.isPaused ? L("Resume Recording") : L("Pause Recording")) { watcher.isPaused.toggle() }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
         }
     }
 }

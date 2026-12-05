@@ -44,6 +44,12 @@ final class AppModel: ObservableObject {
 
     // Navigation and selection, shared so one page can send you to another.
     @Published var pane: Pane = .overview
+    /// The sidebar is folded away to leave the pages more room.
+    @Published var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebarHidden") {
+        didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebarHidden") }
+    }
+    /// Asks the page's search field to take the keyboard; the field clears it.
+    @Published var wantsSearch = false
     @Published var timelineMode: TimelineMode = .gantt
     @Published var query = "" { didSet { memo.removeAll() } }
     @Published var tagFilter: Int64? { didSet { memo.removeAll() } }
@@ -311,6 +317,15 @@ final class AppModel: ObservableObject {
 
     func goToToday() {
         day = Calendar.current.startOfDay(for: Date())
+    }
+
+    /// Whether the page in front is about one day, so that the day can be changed.
+    var showsDay: Bool { pane == .overview || pane == .timeline || pane == .focus }
+
+    /// Puts the cursor in the search field, on a page that has one.
+    func find() {
+        if pane != .overview && pane != .timeline { pane = .timeline }
+        wantsSearch = true
     }
 
     func reload() {

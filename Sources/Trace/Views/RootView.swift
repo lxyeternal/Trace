@@ -45,10 +45,12 @@ struct RootView: View {
 
     private var content: some View {
         HStack(spacing: 0) {
-            Sidebar()
-                .frame(width: 220)
-                .background(MaterialBackground(material: .sidebar))
-            Rectangle().fill(Theme.line).frame(width: 1)
+            if !model.sidebarHidden {
+                Sidebar()
+                    .frame(width: WindowMetrics.sidebarWidth)
+                    .background(MaterialBackground(material: .sidebar))
+                Rectangle().fill(Theme.line).frame(width: 1)
+            }
             VStack(spacing: 0) {
                 if !watcher.isTrusted && !model.showsOnboarding { PermissionBanner() }
                 if let notice = model.sessionNotice { SessionNoticeBanner(notice: notice) }
@@ -80,6 +82,9 @@ enum WindowMetrics {
     /// still moves the window when dragged. Pages keep their buttons below
     /// it: a click with the slightest movement would otherwise nudge the window.
     static let pageTopInset: CGFloat = 34
+    static let sidebarWidth: CGFloat = 220
+    /// The narrowest a page is allowed to get.
+    static let pageMinWidth: CGFloat = 720
 }
 
 /// Standard padding and scrolling for a page.
@@ -88,10 +93,71 @@ struct Page<Content: View>: View {
     private let topInset = WindowMetrics.pageTopInset
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) { content }
-                .padding(EdgeInsets(top: topInset, leading: 32, bottom: 32, trailing: 32))
+        GeometryReader { geo in
+            // A narrow page gives up some of its margin first.
+            let margin: CGFloat = geo.size.width < 860 ? 24 : 32
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) { content }
+                    .padding(EdgeInsets(top: topInset, leading: margin, bottom: 32, trailing: margin))
+            }
+            .environment(\.pageWidth, geo.size.width - margin * 2)
         }
+    }
+}
+
+private struct PageWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1100
+}
+
+extension EnvironmentValues {
+    /// Width a page has for its cards, so that rows of cards can fold when
+    /// the window is narrow.
+    var pageWidth: CGFloat {
+        get { self[PageWidthKey.self] }
+        set { self[PageWidthKey.self] = newValue }
+    }
+}
+
+/// Cards side by side, or one above the other on a page narrower than `below`.
+struct Fold<Content: View>: View {
+    var below: CGFloat = 860
+    var spacing: CGFloat = 12
+    @ViewBuilder var content: Content
+    @Environment(\.pageWidth) private var width
+
+    var body: some View {
+        if width < below {
+            VStack(alignment: .leading, spacing: spacing) { content }
+        } else {
+            HStack(alignment: .top, spacing: spacing) { content }
+        }
+    }
+}
+
+/// The width of a card that sits beside another in a `Fold`: limited while
+/// they are side by side, the full page once they are folded.
+private struct ColumnWidth: ViewModifier {
+    let min: CGFloat?
+    let max: CGFloat?
+    let below: CGFloat
+    @Environment(\.pageWidth) private var width
+
+    func body(content: Content) -> some View {
+        if width < below {
+            content.frame(maxWidth: .infinity)
+        } else {
+            content.frame(minWidth: min, maxWidth: max)
+        }
+    }
+}
+
+extension View {
+    func column(min: CGFloat? = nil, max: CGFloat? = nil, below: CGFloat = 860) -> some View {
+        modifier(ColumnWidth(min: min, max: max, below: below))
+    }
+
+    func column(width: CGFloat, below: CGFloat = 860) -> some View {
+        modifier(ColumnWidth(min: width, max: width, below: below))
     }
 }
 
@@ -117,8 +183,10 @@ private struct Sidebar: View {
             HStack(spacing: 10) {
                 BrandMark()
                 Text("Trace").font(.system(size: 16, weight: .bold)).tracking(-0.2)
+                Spacer(minLength: 0)
+                SidebarToggle()
             }
-            .padding(.horizontal, 8)
+            .padding(.leading, 8)
 
             VStack(spacing: 2) {
                 ForEach(Pane.allCases) { pane in
@@ -204,6 +272,24 @@ private struct Sidebar: View {
             }
         }
         .padding(EdgeInsets(top: 46, leading: 12, bottom: 16, trailing: 12))
+    }
+}
+
+/// Folds the sidebar away or brings it back.
+struct SidebarToggle: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Button { model.sidebarHidden.toggle() } label: {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(model.sidebarHidden ? L("Show Sidebar") : L("Hide Sidebar"))
+        .accessibilityLabel(model.sidebarHidden ? L("Show Sidebar") : L("Hide Sidebar"))
     }
 }
 

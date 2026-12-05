@@ -30,7 +30,7 @@ struct TimelineView: View {
                 }
             } trailing: {
                 Segmented(options: TimelineMode.allCases.map { ($0, $0.title) }, selection: $model.timelineMode)
-                SearchField(text: $model.query, placeholder: L("Search titles, paths, URLs"))
+                SearchField(text: $model.query, placeholder: L("Search titles, paths, URLs"), wantsFocus: $model.wantsSearch)
             }
             if model.events.isEmpty {
                 Card { EmptyState(title: L("No activity recorded"),
@@ -44,9 +44,9 @@ struct TimelineView: View {
                 } else if model.timelineMode == .gantt {
                     GanttCard()
                 } else {
-                    HStack(alignment: .top, spacing: 12) {
+                    Fold {
                         OutlineCard(events: events, mode: treeMode)
-                        DayColumnCard().frame(width: 360)
+                        DayColumnCard().column(width: 360)
                     }
                 }
             }

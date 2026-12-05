@@ -19,8 +19,8 @@ struct FocusView: View {
                     Button(L("Back to today")) { model.goToToday() }.buttonStyle(.trLink)
                 }
             }
-            HStack(alignment: .top, spacing: 12) {
-                SessionCard().frame(minWidth: 380, maxWidth: 460)
+            Fold {
+                SessionCard().column(min: 380, max: 460)
                 VStack(spacing: 12) {
                     GoalsCard()
                     SessionListCard()

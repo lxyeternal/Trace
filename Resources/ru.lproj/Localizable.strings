@@ -461,3 +461,15 @@
 "e.g. Meetings" = "например, Встречи";
 "e.g. meet.google.com" = "например, meet.google.com";
 "to" = "до";
+
+/* Меню */
+"Find" = "Найти";
+"Previous Day" = "Предыдущий день";
+"Next Day" = "Следующий день";
+"Go to Today" = "Перейти к сегодня";
+"Show Sidebar" = "Показать боковое меню";
+"Hide Sidebar" = "Скрыть боковое меню";
+"Start Session" = "Начать сеанс";
+"Stop Session" = "Завершить сеанс";
+"Pause Recording" = "Приостановить запись";
+"Resume Recording" = "Возобновить запись";
