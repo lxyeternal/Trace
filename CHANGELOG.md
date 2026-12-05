@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3
 
 - **Calendar**: a new Calendar page shows the events of the calendars on your Mac (iCloud, Google, Outlook and any other account added in System Settings) beside what Trace recorded. By day, the 24 hours run from top to bottom with the plan on the left and what happened on the right; by week, seven days side by side; by month, each day with its events and its recorded time; by year, twelve small months. Click an event to see how the time during it was spent. The same events appear as lanes at the top of the day in lanes. Off until you turn it on; macOS asks for calendar access at that moment. Trace only reads events, stores none of them, and still makes no network connections: the accounts are synced by macOS.
 - **Menus and shortcuts**: the pages are in the View menu with Command-1 to Command-7, next to Previous Day (Command-[), Next Day (Command-]) and Go to Today (Command-T). Command-F goes to the search field. A new Sessions menu starts and stops a session and pauses recording (Shift-Command-P).

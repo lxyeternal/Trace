@@ -21,7 +21,7 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-![A tour of Trace: overview, lanes, timeline, projects, records, focus and reports](docs/tour.gif)
+![A tour of Trace: overview, lanes, timeline, calendar, projects, records, focus and reports](docs/tour.gif)
 
 Trace sits in the menu bar and records which app, window, file and web page is in front of you, and for how long. There are no timers to start and nothing to fill in. At the end of the day it shows where the time went, down to the single file or page.
 
@@ -87,7 +87,11 @@ Sync is optional and off by default. Turn on **Sync with iCloud** in Settings an
 
 ### Your calendar beside your day
 
-Turn on **Show my calendar** and the **Calendar** page puts the plan beside what happened. By day, the 24 hours run from top to bottom: your events on the left, the recorded time on the right, in the colors of your tags. Week, month and year views show the same from further away, and a click on an event tells how the time during it was actually spent. The same events sit as lanes above the day in lanes, so a meeting lines up with what was in front during it. Trace reads the calendars already set up on your Mac, so iCloud, Google, Outlook or Exchange all work once the account is added in System Settings › Internet Accounts, and changes show up by themselves. You add and edit events in the Calendar app as before; Trace only reads.
+Turn on **Show my calendar** and the **Calendar** page puts the plan beside what happened. By day, the 24 hours run from top to bottom: your events on the left, the recorded time on the right, in the colors of your tags. Week, month and year views show the same from further away, and a click on an event tells how the time during it was actually spent. The same events sit as lanes above the day in lanes, so a meeting lines up with what was in front during it.
+
+![The Calendar page by day: the plan on the left, what happened on the right](docs/screenshots/calendar.png)
+
+Trace reads the calendars already set up on your Mac, so iCloud, Google, Outlook or Exchange all work once the account is added in System Settings › Internet Accounts, and changes show up by themselves. You add and edit events in the Calendar app as before; Trace only reads.
 
 ### Made for the Mac
 

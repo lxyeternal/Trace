@@ -79,6 +79,8 @@ enum Screenshots {
             }
             let sidebarWasHidden = model.sidebarHidden
             let calendarMode = model.calendarMode
+            // Settings are shared with the installed app; put back what was saved.
+            let savedLanguage = UserDefaults.standard.object(forKey: "language")
             model.sidebarHidden = args.contains("--no-sidebar")
             window.setContentSize(size)
             window.center()
@@ -107,6 +109,7 @@ enum Screenshots {
             // The setting is kept between launches; leave it as it was found.
             model.sidebarHidden = sidebarWasHidden
             model.calendarMode = calendarMode
+            UserDefaults.standard.set(savedLanguage, forKey: "language")
             NSApp.terminate(nil)
         }
     }
