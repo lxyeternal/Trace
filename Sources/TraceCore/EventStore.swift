@@ -11,11 +11,16 @@ public enum StoreError: Error, Equatable {
 
 /// Local SQLite storage for events, tags and rules.
 public final class EventStore: @unchecked Sendable {
-    private let db: DatabaseQueue
+    let db: DatabaseQueue
+    /// A change is being recorded for undo. Only touched inside `db`.
+    var isRecordingChange = false
 
-    /// Opens (or creates) the database file at `path`.
-    public init(path: String) throws {
+    /// Opens (or creates) the database file at `path`. A database from an
+    /// older version is copied to `copyBeforeUpdate` before it is brought up
+    /// to date.
+    public init(path: String, copyBeforeUpdate: URL? = nil) throws {
         db = try DatabaseQueue(path: path)
+        if let copyBeforeUpdate, try needsUpdate() { try? backup(to: copyBeforeUpdate) }
         try migrate()
     }
 
@@ -37,13 +42,19 @@ public final class EventStore: @unchecked Sendable {
         guard try db.read({ try Self.migrator.hasCompletedMigrations($0) }) else { throw StoreError.outdated }
     }
 
-    private func migrate() throws {
+    func migrate() throws {
         try Self.migrator.migrate(db)
         try seedPresetsIfNeeded()
         try addNewPresetRules()
+        try db.write { db in try Self.installChangeLog(db) }
     }
 
-    private static var migrator: DatabaseMigrator {
+    /// Whether the database holds records from an older version.
+    private func needsUpdate() throws -> Bool {
+        try db.read { db in try db.tableExists("event") && !Self.migrator.hasCompletedMigrations(db) }
+    }
+
+    static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
             try db.create(table: "event") { t in
@@ -153,6 +164,39 @@ public final class EventStore: @unchecked Sendable {
                                arguments: [original, json, row["id"] as Int64])
             }
         }
+        migrator.registerMigration("v8") { db in
+            try db.alter(table: "rule") { t in t.add(column: "also", .text) }
+            try db.alter(table: "goal") { t in t.add(column: "period", .text).notNull().defaults(to: Goal.Period.day.rawValue) }
+            try db.alter(table: "tag") { t in t.add(column: "uid", .text) }
+            for id in try Int64.fetchAll(db, sql: "SELECT id FROM tag WHERE key IS NULL") {
+                try db.execute(sql: "UPDATE tag SET uid = ? WHERE id = ?", arguments: [UUID().uuidString.lowercased(), id])
+            }
+            try db.create(table: "project") { t in
+                t.primaryKey("id", .text)
+                t.column("name", .text)
+                t.column("into", .text)
+            }
+            try db.create(table: "projectSite") { t in
+                t.primaryKey("host", .text)
+                t.column("project", .text).notNull()
+            }
+            // Records of sound, calls and open apps were stored without the
+            // app's category, so the rules could not tag them. Where the app
+            // was also in front once, its category is known.
+            let known = try Row.fetchAll(db, sql: """
+                SELECT bundleID, MAX(category) AS category FROM event
+                WHERE layer = 0 AND category IS NOT NULL AND category <> '' GROUP BY bundleID
+                """)
+            for row in known {
+                try db.execute(sql: "UPDATE event SET category = ? WHERE layer > 0 AND category IS NULL AND bundleID = ?",
+                               arguments: [row["category"] as String, row["bundleID"] as String])
+            }
+            // Tags put on by hand now travel to the other Macs with their day.
+            let tagged = try Date.fetchAll(db, sql: """
+                SELECT DISTINCT event.start FROM event JOIN eventTag ON eventTag.eventID = event.id WHERE event.device = ''
+                """)
+            try markDirty(db, days: Set(tagged.map { SyncEngine.dayKey($0) }))
+        }
         return migrator
     }
 
@@ -169,9 +213,9 @@ public final class EventStore: @unchecked Sendable {
     /// session boundary falls between two events instead of inside one.
     public func heartbeat(_ sample: Sample, at now: Date, pulse: TimeInterval = 15,
                           forceNew: Bool = false) throws -> ActivityEvent {
-        try db.write { db in
+        try writeQuietly { db in
             if !forceNew, var last = try ActivityEvent.filter(Column("device") == "" && Column("layer") == 0)
-                .order(Column("id").desc).fetchOne(db),
+                .order(Column("start").desc, Column("id").desc).fetchOne(db),
                last.matches(sample),
                now >= last.end,
                now.timeIntervalSince(last.end) <= pulse {
@@ -188,9 +232,9 @@ public final class EventStore: @unchecked Sendable {
     /// Cuts the latest event back to `date`, used when the user turns out to
     /// have been idle since then.
     public func trimLast(to date: Date) throws {
-        try db.write { db in
+        try writeQuietly { db in
             guard var last = try ActivityEvent.filter(Column("device") == "" && Column("layer") == 0)
-                .order(Column("id").desc).fetchOne(db),
+                .order(Column("start").desc, Column("id").desc).fetchOne(db),
                   last.end > date else { return }
             last.end = max(last.start, date)
             try last.update(db)
@@ -220,9 +264,10 @@ public final class EventStore: @unchecked Sendable {
     /// Records that these apps were playing sound or using the microphone
     /// at `now`. Works like `heartbeat`, one running record per app and layer.
     public func backgroundHeartbeat(_ active: [(bundleID: String, appName: String, layer: Layer)],
+                                    categories: [String: String] = [:],
                                     at now: Date, pulse: TimeInterval = 15) throws {
         guard !active.isEmpty else { return }
-        try db.write { db in
+        try writeQuietly { db in
             for item in active where item.layer != .front {
                 if var last = try ActivityEvent
                     .filter(Column("device") == "" && Column("layer") == item.layer.rawValue && Column("bundleID") == item.bundleID)
@@ -231,7 +276,8 @@ public final class EventStore: @unchecked Sendable {
                     last.end = now
                     try last.update(db)
                 } else {
-                    var event = ActivityEvent(sample: Sample(bundleID: item.bundleID, appName: item.appName), start: now, end: now)
+                    var event = ActivityEvent(sample: Sample(bundleID: item.bundleID, appName: item.appName,
+                                                             category: categories[item.bundleID]), start: now, end: now)
                     event.layer = item.layer.rawValue
                     try event.insert(db)
                 }
@@ -249,15 +295,22 @@ public final class EventStore: @unchecked Sendable {
     /// Deletes one event. For an event of this Mac, its day is remembered so
     /// that the next sync rewrites that day's file.
     public func deleteEvent(id: Int64, calendar: Calendar = .current) throws {
+        try deleteEvents(ids: [id], calendar: calendar)
+    }
+
+    public func deleteEvents(ids: [Int64], calendar: Calendar = .current) throws {
         try db.write { db in
-            guard let event = try ActivityEvent.fetchOne(db, key: id) else { return }
-            try event.delete(db)
-            if event.isLocal {
-                var days = Set((try Self.meta(db, "dirtyDays") ?? "").split(separator: ",").map(String.init))
-                days.insert(SyncEngine.dayKey(event.start, calendar: calendar))
-                try Self.setMeta(db, "dirtyDays", days.sorted().joined(separator: ","))
-            }
+            let events = try ActivityEvent.fetchAll(db, keys: ids)
+            try Self.markDirty(db, days: Set(events.filter(\.isLocal).map { SyncEngine.dayKey($0.start, calendar: calendar) }))
+            _ = try ActivityEvent.deleteAll(db, keys: ids)
         }
+    }
+
+    /// Remembers days whose file the next sync has to write again.
+    static func markDirty(_ db: Database, days: Set<String>) throws {
+        guard !days.isEmpty else { return }
+        let known = Set((try meta(db, "dirtyDays") ?? "").split(separator: ",").map(String.init))
+        try setMeta(db, "dirtyDays", known.union(days).sorted().joined(separator: ","))
     }
 
     public func eventCount() throws -> Int {
@@ -291,6 +344,7 @@ public final class EventStore: @unchecked Sendable {
         try db.write { db in
             let minOrder = try Int.fetchOne(db, sql: "SELECT MIN(sortOrder) FROM tag") ?? 0
             var tag = Tag(name: name, colorIndex: colorIndex, sortOrder: min(minOrder, 0) - 1)
+            tag.uid = UUID().uuidString.lowercased()
             try tag.insert(db)
             if let rule, let tagID = tag.id, !rule.value.trimmingCharacters(in: .whitespaces).isEmpty {
                 var record = Rule(tagID: tagID, field: rule.field, op: rule.op,
@@ -330,7 +384,7 @@ public final class EventStore: @unchecked Sendable {
     public func setSources(tagID: Int64, apps: Set<String>, sites: Set<String>) throws {
         try db.write { db in
             var apps = apps, sites = Set(sites.map { $0.lowercased() })
-            for rule in try Rule.filter(Column("tagID") == tagID).fetchAll(db) {
+            for rule in try Rule.filter(Column("tagID") == tagID).fetchAll(db) where rule.also == nil {
                 if rule.field == .app, rule.op == .equals {
                     if apps.remove(rule.value) == nil { try rule.delete(db) }
                 } else if rule.field == .url, rule.op == .contains {
@@ -358,13 +412,32 @@ public final class EventStore: @unchecked Sendable {
 
     @discardableResult
     public func addRule(tagID: Int64, field: RuleField, op: RuleOp, value: String) throws -> Rule? {
-        let trimmed = value.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
+        try saveRule(tagID: tagID, conditions: [RuleCondition(field: field, op: op, value: value)])
+    }
+
+    /// Adds a rule, or replaces the conditions and tag of rule `id`.
+    /// Conditions without a value are left out.
+    @discardableResult
+    public func saveRule(id: Int64? = nil, tagID: Int64, conditions: [RuleCondition]) throws -> Rule? {
+        let conditions = conditions.compactMap { condition -> RuleCondition? in
+            let trimmed = condition.value.trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty ? nil : RuleCondition(field: condition.field, op: condition.op, value: trimmed)
+        }
+        guard !conditions.isEmpty else { return nil }
         return try db.write { db in
-            var rule = Rule(tagID: tagID, field: field, op: op, value: trimmed)
-            try rule.insert(db)
+            var rule = Rule(id: id, tagID: tagID, conditions: conditions)
+            try rule.save(db)
             try Self.touchTagging(db)
             return rule
+        }
+    }
+
+    public func setTagColor(id: Int64, colorIndex: Int) throws {
+        try db.write { db in
+            guard var tag = try Tag.fetchOne(db, key: id) else { return }
+            tag.colorIndex = colorIndex
+            try tag.update(db)
+            try Self.touchTagging(db)
         }
     }
 
@@ -446,23 +519,7 @@ public final class EventStore: @unchecked Sendable {
     public func addSession(tagID: Int64, from: Date, to: Date) throws -> FocusSession? {
         guard from < to else { return nil }
         return try db.write { db in
-            for moment in [from, to] {
-                let across = try ActivityEvent
-                    .filter(Column("device") == "" && Column("layer") == 0 && Column("start") < moment && Column("end") > moment)
-                    .fetchAll(db)
-                for var event in across {
-                    guard let id = event.id else { continue }
-                    var tail = event
-                    tail.id = nil
-                    tail.start = moment
-                    event.end = moment
-                    try event.update(db)
-                    try tail.insert(db)
-                    // Tags put on the record by hand stay on both halves.
-                    try db.execute(sql: "INSERT INTO eventTag (eventID, tagID, removed) SELECT ?, tagID, removed FROM eventTag WHERE eventID = ?",
-                                   arguments: [tail.id, id])
-                }
-            }
+            for moment in [from, to] { try Self.cut(db, at: moment) }
             for var other in try FocusSession.filter(Column("device") == "").fetchAll(db) {
                 let end = other.end ?? .distantFuture
                 guard other.start < to, end > from else { continue }
@@ -527,7 +584,7 @@ public final class EventStore: @unchecked Sendable {
 
     /// Replaces what is known about another Mac's sessions.
     func replaceRemoteSessions(device: String, with sessions: [FocusSession]) throws {
-        try db.write { db in
+        try writeQuietly { db in
             try db.execute(sql: "DELETE FROM session WHERE device = ?", arguments: [device])
             for var session in sessions {
                 session.id = nil
@@ -543,11 +600,11 @@ public final class EventStore: @unchecked Sendable {
         try db.read { db in try Goal.order(Column("id")).fetchAll(db) }
     }
 
-    /// Sets the daily goal of a tag, replacing any it had.
-    public func setGoal(tagID: Int64, kind: Goal.Kind, minutes: Int) throws {
+    /// Sets the goal of a tag, replacing any it had.
+    public func setGoal(tagID: Int64, kind: Goal.Kind, minutes: Int, period: Goal.Period = .day) throws {
         try db.write { db in
             try db.execute(sql: "DELETE FROM goal WHERE tagID = ?", arguments: [tagID])
-            var goal = Goal(tagID: tagID, kind: kind, minutes: max(1, minutes))
+            var goal = Goal(tagID: tagID, kind: kind, minutes: max(1, minutes), period: period)
             try goal.insert(db)
             try Self.touchTagging(db)
         }
@@ -608,7 +665,7 @@ public final class EventStore: @unchecked Sendable {
         }
     }
 
-    private static func touchTagging(_ db: Database) throws {
+    static func touchTagging(_ db: Database) throws {
         try setMeta(db, "taggingUpdated", String(Date().timeIntervalSince1970))
     }
 
@@ -638,14 +695,18 @@ public final class EventStore: @unchecked Sendable {
 
     /// Replaces what is stored for one day of another Mac. `events == nil`
     /// means the day file is gone.
-    func replaceRemote(device: String, day: String, stamp: String?, with events: [ActivityEvent]?) throws {
-        try db.write { db in
+    func replaceRemote(device: String, day: String, stamp: String?,
+                       with events: [(event: ActivityEvent, marks: [(tagID: Int64, removed: Bool)])]?) throws {
+        try writeQuietly { db in
             try db.execute(sql: "DELETE FROM event WHERE device = ? AND syncDay = ?", arguments: [device, day])
-            for var event in events ?? [] {
+            for (event, marks) in events ?? [] {
+                var event = event
                 event.id = nil
                 event.device = device
                 event.syncDay = day
                 try event.insert(db)
+                guard let id = event.id else { continue }
+                for mark in marks { try ManualTag(eventID: id, tagID: mark.tagID, removed: mark.removed).save(db) }
             }
             if let stamp, events != nil {
                 try db.execute(sql: "INSERT INTO syncState (device, day, stamp) VALUES (?, ?, ?) ON CONFLICT(device, day) DO UPDATE SET stamp = excluded.stamp",
@@ -694,7 +755,7 @@ public final class EventStore: @unchecked Sendable {
     /// Forgets everything that came from other Macs. Their files in the
     /// sync folder are not touched.
     public func removeRemoteData() throws {
-        try db.write { db in
+        try writeQuietly { db in
             try db.execute(sql: "DELETE FROM event WHERE device <> ''")
             try db.execute(sql: "DELETE FROM session WHERE device <> ''")
             try db.execute(sql: "DELETE FROM syncState")
@@ -707,15 +768,27 @@ public final class EventStore: @unchecked Sendable {
             guard let raw = try Self.meta(db, "taggingUpdated"), let seconds = Double(raw) else { return nil }
             let rules = Dictionary(grouping: try Rule.order(Column("id")).fetchAll(db), by: \.tagID)
             let goals = Dictionary(uniqueKeysWithValues: try Goal.fetchAll(db).map { ($0.tagID, $0) })
+            func goal(of tag: Tag, _ period: Goal.Period) -> TaggingSnapshot.GoalEntry? {
+                goals[tag.id ?? 0].flatMap { $0.period == period ? .init(kind: $0.kind, minutes: $0.minutes) : nil }
+            }
             let tags = try Tag.order(Column("sortOrder"), Column("id")).fetchAll(db).map { tag in
                 TaggingSnapshot.TagEntry(key: tag.key, name: tag.name, colorIndex: tag.colorIndex, enabled: tag.enabled,
                                          sortOrder: tag.sortOrder,
-                                         rules: (rules[tag.id ?? 0] ?? []).map { .init(field: $0.field, op: $0.op, value: $0.value) },
+                                         rules: (rules[tag.id ?? 0] ?? []).filter { $0.also == nil }
+                                             .map { .init(field: $0.field, op: $0.op, value: $0.value) },
                                          role: tag.role,
-                                         goal: goals[tag.id ?? 0].map { .init(kind: $0.kind, minutes: $0.minutes) },
-                                         names: tag.names)
+                                         goal: goal(of: tag, .day),
+                                         names: tag.names,
+                                         combined: (rules[tag.id ?? 0] ?? []).filter { $0.also != nil }.map { rule in
+                                             .init(conditions: rule.conditions.map { .init(field: $0.field, op: $0.op, value: $0.value) })
+                                         },
+                                         weekGoal: goal(of: tag, .week), uid: tag.uid)
             }
-            return TaggingSnapshot(updated: Date(timeIntervalSince1970: seconds), tags: tags)
+            let projects = try ProjectInfo.order(Column("id")).fetchAll(db)
+                .map { TaggingSnapshot.ProjectEntry(id: $0.id, name: $0.name, into: $0.into) }
+            let sites = Dictionary(uniqueKeysWithValues: try ProjectSite.fetchAll(db).map { ($0.host, $0.project) })
+            return TaggingSnapshot(updated: Date(timeIntervalSince1970: seconds), tags: tags,
+                                   format: TaggingSnapshot.currentFormat, projects: projects, projectSites: sites)
         }
     }
 
@@ -723,12 +796,18 @@ public final class EventStore: @unchecked Sendable {
     /// place (presets by key, custom tags by name) so that tags put on
     /// single records by hand stay attached.
     public func applyTagging(_ snapshot: TaggingSnapshot) throws {
-        try db.write { db in
+        try writeQuietly { db in
+            // A Mac on an older version says nothing about combined rules,
+            // weekly goals and projects; what is here stays.
+            let isComplete = (snapshot.format ?? 1) >= 2
             var remaining = try Tag.fetchAll(db)
+            var isNewSet = false
             for entry in snapshot.tags {
-                let index = remaining.firstIndex { tag in
-                    entry.key != nil ? tag.key == entry.key : (tag.key == nil && tag.name == entry.name)
-                }
+                let index = entry.key != nil
+                    ? remaining.firstIndex { $0.key == entry.key }
+                    : remaining.firstIndex { $0.uid != nil && $0.uid == entry.uid }
+                        ?? remaining.firstIndex { $0.key == nil && $0.name == entry.name }
+                if index == nil { isNewSet = true }
                 var tag = index.map { remaining.remove(at: $0) }
                     ?? Tag(key: entry.key, name: entry.name, colorIndex: entry.colorIndex, sortOrder: entry.sortOrder)
                 tag.name = entry.name
@@ -736,22 +815,44 @@ public final class EventStore: @unchecked Sendable {
                 tag.enabled = entry.enabled
                 tag.sortOrder = entry.sortOrder
                 if let role = entry.role { tag.role = role }
+                if let uid = entry.uid ?? tag.uid, uid != tag.uid { tag.uid = uid }
                 // A Mac on an older version sends no names; keep what is here.
                 if let names = entry.names { tag.names = names.isEmpty ? nil : names }
                 try tag.save(db)
                 guard let tagID = tag.id else { continue }
-                try db.execute(sql: "DELETE FROM goal WHERE tagID = ?", arguments: [tagID])
-                if let goal = entry.goal {
-                    var record = Goal(tagID: tagID, kind: goal.kind, minutes: goal.minutes)
+                if isComplete || entry.goal != nil {
+                    try db.execute(sql: "DELETE FROM goal WHERE tagID = ?", arguments: [tagID])
+                } else {
+                    try db.execute(sql: "DELETE FROM goal WHERE tagID = ? AND period = 'day'", arguments: [tagID])
+                }
+                if let goal = entry.goal ?? entry.weekGoal {
+                    var record = Goal(tagID: tagID, kind: goal.kind, minutes: goal.minutes,
+                                      period: entry.goal == nil ? .week : .day)
                     try record.insert(db)
                 }
-                try db.execute(sql: "DELETE FROM rule WHERE tagID = ?", arguments: [tagID])
+                try db.execute(sql: "DELETE FROM rule WHERE tagID = ?" + (isComplete ? "" : " AND also IS NULL"), arguments: [tagID])
+                for combined in entry.combined ?? [] where !combined.conditions.isEmpty {
+                    var record = Rule(tagID: tagID, conditions: combined.conditions.map {
+                        RuleCondition(field: $0.field, op: $0.op, value: $0.value)
+                    })
+                    try record.insert(db)
+                }
                 for rule in entry.rules {
                     var record = Rule(tagID: tagID, field: rule.field, op: rule.op, value: rule.value)
                     try record.insert(db)
                 }
             }
             for tag in remaining { try tag.delete(db) }
+            // Records of other Macs name tags that may only now exist here.
+            if isNewSet { try db.execute(sql: "DELETE FROM syncState") }
+            if isComplete {
+                _ = try ProjectInfo.deleteAll(db)
+                for entry in snapshot.projects ?? [] {
+                    try ProjectInfo(id: entry.id, name: entry.name, into: entry.into).insert(db)
+                }
+                _ = try ProjectSite.deleteAll(db)
+                for (host, project) in snapshot.projectSites ?? [:] { try ProjectSite(host: host, project: project).insert(db) }
+            }
             try Self.setMeta(db, "taggingUpdated", String(snapshot.updated.timeIntervalSince1970))
         }
     }

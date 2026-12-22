@@ -80,9 +80,12 @@ public struct HeatCell: Identifiable, Sendable {
 public struct ItemTotal: Identifiable, Sendable {
     public let label: String
     public let seconds: TimeInterval
-    public var id: String { label }
+    /// Tells apart things that share a label, such as two projects.
+    public let key: String?
+    public var id: String { key ?? label }
 
-    public init(label: String, seconds: TimeInterval) {
+    public init(label: String, seconds: TimeInterval, key: String? = nil) {
+        self.key = key
         self.label = label
         self.seconds = seconds
     }
@@ -149,7 +152,7 @@ public struct RangeReport: Sendable {
     public var files: [ItemTotal] = []
     /// Time per Mac; the label is the device identifier, empty for this Mac.
     public var byDevice: [ItemTotal] = []
-    /// Time per project, by name; filled when a `ProjectResolver` is given.
+    /// Time per project, with its identifier as key; filled when a `ProjectResolver` is given.
     public var projects: [ItemTotal] = []
     public init() {}
 
@@ -274,12 +277,12 @@ public enum Analyzer {
         var sites: [String: TimeInterval] = [:]
         var files: [String: TimeInterval] = [:]
         var perDevice: [String: TimeInterval] = [:]
-        var perProject: [String: TimeInterval] = [:]
+        var perProject: [ProjectResolver.Project: TimeInterval] = [:]
         for e in events {
             guard let span = clip(e, to: range) else { continue }
             perDevice[e.device, default: 0] += span.duration
-            if let path = e.path, let project = resolver?.project(for: path) {
-                perProject[project.name, default: 0] += span.duration
+            if let project = resolver?.project(for: e) {
+                perProject[project, default: 0] += span.duration
             }
             let tag = tagger.primary(for: e)
             let tagID = tag?.id ?? 0
@@ -309,7 +312,7 @@ public enum Analyzer {
         }
         report.heat = heat.map { HeatCell(weekday: $0.key / 24, hour: $0.key % 24, seconds: $0.value) }
         report.sites = sites.map { ItemTotal(label: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }
-        report.projects = perProject.map { ItemTotal(label: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }
+        report.projects = perProject.map { ItemTotal(label: $0.key.name, seconds: $0.value, key: $0.key.id) }.sorted { $0.seconds > $1.seconds }
         report.byDevice = perDevice.map { ItemTotal(label: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }
         report.files = files.map { ItemTotal(label: $0.key, seconds: $0.value) }.sorted { $0.seconds > $1.seconds }
         return report
@@ -433,7 +436,7 @@ public enum Analyzer {
 
     /// The drill-down outline: tag › app › file or site › page.
     /// With `.byProject` the top level is the project each file belongs to
-    /// (see `ProjectResolver`); activity without a file is left out.
+    /// (see `ProjectResolver`); activity outside any project is left out.
     public static func tree(_ events: [ActivityEvent], in day: DateInterval,
                             tagger: Tagger, mode: TreeMode, projects: ProjectResolver? = nil) -> [TreeNode] {
         struct Leaf {
@@ -448,7 +451,7 @@ public enum Analyzer {
             guard let span = clip(e, to: day) else { return nil }
             return Leaf(tag: tagger.primary(for: e), bundleID: e.bundleID, appName: e.appName,
                         item: item(for: e), seconds: span.duration,
-                        project: mode == .byProject ? e.path.flatMap { projects?.project(for: $0) } : nil)
+                        project: mode == .byProject ? projects?.project(for: e) : nil)
         }
 
         func total(_ xs: [Leaf]) -> TimeInterval { xs.reduce(0) { $0 + $1.seconds } }

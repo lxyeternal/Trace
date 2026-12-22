@@ -319,7 +319,7 @@ private struct WhereShelf: View {
                         if report.projects.isEmpty { empty }
                         ForEach(report.projects.prefix(6)) { project in
                             row(project.label, project.seconds, top: report.projects.first?.seconds,
-                                filter: .project(project.label)) {
+                                filter: .project(project.id, project.label)) {
                                 Image(systemName: "folder.fill")
                             }
                         }

@@ -25,6 +25,9 @@ public final class ProjectResolver: @unchecked Sendable {
     private let home: String
     private let exists: (String) -> Bool
     private var cache: [String: Project?] = [:]
+    private var infos: [String: ProjectInfo] = [:]
+    /// Longest first, so that the most precise one decides.
+    private var sites: [(value: String, project: String)] = []
     private let lock = NSLock()
 
     public init(home: String = NSHomeDirectory(),
@@ -33,15 +36,74 @@ public final class ProjectResolver: @unchecked Sendable {
         self.exists = exists
     }
 
+    /// Takes over what the user changed about projects.
+    public func apply(_ infos: [ProjectInfo], sites: [ProjectSite]) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.infos = Dictionary(uniqueKeysWithValues: infos.map { ($0.id, $0) })
+        self.sites = sites.map { ($0.host.lowercased(), $0.project) }.sorted { $0.0.count > $1.0.count }
+    }
+
+    /// The project an event counts towards: its file's, or its site's.
+    public func project(for event: ActivityEvent) -> Project? {
+        if let path = event.path, !path.isEmpty { return project(for: path) }
+        guard let url = event.url else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard !sites.isEmpty else { return nil }
+        let address = Self.address(url)
+        return sites.first { Self.site($0.value, covers: address) }.map { settled(id: $0.project) }
+    }
+
+    /// An address without its scheme and "www.", as sites are written down.
+    public static func address(_ url: String) -> String {
+        var rest = Substring(url.lowercased().trimmingCharacters(in: .whitespaces))
+        if let scheme = rest.range(of: "://") { rest = rest[scheme.upperBound...] }
+        if rest.hasPrefix("www.") { rest = rest.dropFirst(4) }
+        while rest.hasSuffix("/") { rest = rest.dropLast() }
+        return String(rest)
+    }
+
+    /// "example.org" covers its subdomains and pages, "github.com/me/app"
+    /// everything below that page.
+    static func site(_ site: String, covers address: String) -> Bool {
+        if address == site || address.hasPrefix(site + "/") || address.hasPrefix(site + "?") { return true }
+        guard !site.contains("/") else { return false }
+        let host = address.prefix { $0 != "/" && $0 != "?" && $0 != ":" }
+        return host == site || host.hasSuffix("." + site)
+    }
+
     public func project(for path: String) -> Project? {
         let folder = (path as NSString).deletingLastPathComponent
         guard folder.hasPrefix("/"), folder.count > 1 else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        if let known = cache[folder] { return known }
-        let found = byMarker(folder) ?? byContainer(folder)
-        cache[folder] = found
-        return found
+        let found: Project?
+        if let known = cache[folder] {
+            found = known
+        } else {
+            found = byMarker(folder) ?? byContainer(folder)
+            cache[folder] = found
+        }
+        return found.map { settled(id: $0.id) }
+    }
+
+    /// The project `id` counts as, under the name the user gave it.
+    public func named(id: String) -> Project {
+        lock.lock()
+        defer { lock.unlock() }
+        return settled(id: id)
+    }
+
+    private func settled(id: String) -> Project {
+        var id = id
+        // Merging keeps chains to one step; the limit only guards against a
+        // loop that two Macs could make between them.
+        for _ in 0..<8 {
+            guard let next = infos[id]?.into else { break }
+            id = next
+        }
+        return Project(id: id, name: infos[id]?.name ?? (id as NSString).lastPathComponent)
     }
 
     /// Walks up from `folder` looking for a project root on disk.
@@ -72,11 +134,13 @@ public final class ProjectResolver: @unchecked Sendable {
 /// A precise selection from an overview ranking. Keep this separate from
 /// text search, so similarly named apps and projects cannot leak into it.
 public enum ActivityFilter: Equatable, Sendable {
-    case app(String, String), file(String), site(String), project(String)
+    case app(String, String), file(String), site(String)
+    /// Identifier and name of a project.
+    case project(String, String)
 
     public var title: String {
         switch self {
-        case .app(_, let name), .file(let name), .site(let name), .project(let name): return name
+        case .app(_, let name), .file(let name), .site(let name), .project(_, let name): return name
         }
     }
 
@@ -85,7 +149,7 @@ public enum ActivityFilter: Equatable, Sendable {
         case .app(let bundle, _): return event.bundleID == bundle
         case .file(let path): return event.path == path
         case .site(let host): return (event.path ?? "").isEmpty && event.host == host
-        case .project(let name): return event.path.flatMap { projects.project(for: $0)?.name } == name
+        case .project(let id, _): return projects.project(for: event)?.id == id
         }
     }
 }
@@ -168,7 +232,8 @@ public struct FocusSummary: Sendable {
         public var id: String { bundleID }
     }
 
-    /// Time in stretches of focus work at least `deepMinimum` long.
+    /// Focus work in stretches that hold at least `deepMinimum` of it. Short
+    /// interruptions do not end a stretch, but their time is not counted.
     public var deepSeconds: TimeInterval = 0
     public var deepCount = 0
     public var longestDeep: TimeInterval = 0
@@ -238,6 +303,18 @@ extension Analyzer {
                              tagger: Tagger, grouping: GanttGrouping, maxRows: Int = 10,
                              deviceName: (String) -> String = { $0 }) -> Gantt {
         var gantt = Gantt()
+        // Older records of open apps do not say what kind of app it is; the
+        // same app's records from the front do.
+        var categories: [String: String] = [:]
+        for e in events { if let category = e.category, !category.isEmpty { categories[e.bundleID] = category } }
+        /// The tag an app has by itself. A session that ran meanwhile says
+        /// what the user was doing, not what an app in the background is.
+        func ownTag(_ e: ActivityEvent) -> Tag? {
+            guard (e.category ?? "").isEmpty, let category = categories[e.bundleID] else { return tagger.automatic(for: e).first }
+            var known = e
+            known.category = category
+            return tagger.automatic(for: known).first
+        }
 
         // Front lanes.
         var rows: [String: GanttRow] = [:]
@@ -264,7 +341,7 @@ extension Analyzer {
             var row = GanttRow(id: id, kind: kind, label: "", tag: nil, bundleID: nil, seconds: 0, bars: [])
             for e in background where e.layer == layer.rawValue {
                 guard let span = clip(e, to: day) else { continue }
-                row.bars.append(GanttBar(start: span.start, end: span.end, tag: tagger.primary(for: e), label: e.appName))
+                row.bars.append(GanttBar(start: span.start, end: span.end, tag: ownTag(e), label: e.appName))
             }
             row.bars = merged(row.bars, gap: 60).filter { $0.end.timeIntervalSince($0.start) >= 20 }
             // Sound from two apps at once counts once.
@@ -278,7 +355,7 @@ extension Analyzer {
             guard let span = clip(e, to: day) else { continue }
             let showing = e.layer == Layer.visible.rawValue
             var item = open[e.bundleID] ?? (GanttRow(id: "open-\(e.bundleID)", kind: .open, label: e.appName,
-                                                     tag: tagger.primary(for: e), bundleID: e.bundleID, seconds: 0, bars: []), 0)
+                                                     tag: ownTag(e), bundleID: e.bundleID, seconds: 0, bars: []), 0)
             item.row.bars.append(GanttBar(start: span.start, end: span.end, tag: item.row.tag, label: "", faint: !showing))
             if showing { item.showing += span.duration }
             open[e.bundleID] = item
@@ -351,14 +428,27 @@ extension Analyzer {
             }
         }
         for block in blocks(events, in: day, tagger: tagger) where block.tag?.role == .focus && block.duration >= deepMinimum {
-            summary.deepSeconds += block.duration
+            let seconds = block.events.reduce(0) { $0 + (tagger.primary(for: $1)?.role == .focus ? $1.duration : 0) }
+            guard seconds >= deepMinimum else { continue }
+            summary.deepSeconds += seconds
             summary.deepCount += 1
-            summary.longestDeep = max(summary.longestDeep, block.duration)
+            summary.longestDeep = max(summary.longestDeep, seconds)
         }
         summary.interrupters = interruptions
             .map { FocusSummary.Interrupter(bundleID: $0.key, appName: $0.value.name, count: $0.value.count) }
             .sorted { ($0.count, $1.appName) > ($1.count, $0.appName) }
         return summary
+    }
+
+    /// The part of the period before that a period still running can fairly be
+    /// compared with: as far into it as `now` is into this one.
+    public static func comparable(_ previous: DateInterval, with current: DateInterval, now: Date,
+                                  calendar: Calendar = .current) -> DateInterval {
+        guard now < current.end else { return previous }
+        guard now > current.start else { return DateInterval(start: previous.start, duration: 0) }
+        let elapsed = calendar.dateComponents([.month, .day, .hour, .minute, .second], from: current.start, to: now)
+        let end = calendar.date(byAdding: elapsed, to: previous.start) ?? previous.start + now.timeIntervalSince(current.start)
+        return DateInterval(start: previous.start, end: min(max(end, previous.start), previous.end))
     }
 
     /// Compares a period with the one before it. `events` and
@@ -435,5 +525,75 @@ extension Analyzer {
             day = calendar.date(byAdding: .day, value: -1, to: day) ?? day
         }
         return count
+    }
+
+    // MARK: Rules
+
+    /// What a rule would do to a set of records.
+    public struct RulePreview: Sendable {
+        /// Records it applies to, and their time.
+        public var count = 0
+        public var seconds: TimeInterval = 0
+        /// The part of them whose tag it would change.
+        public var changed: TimeInterval = 0
+        /// Where it applies, longest first.
+        public var examples: [ItemTotal] = []
+        public init() {}
+    }
+
+    public static func preview(_ conditions: [RuleCondition], tagID: Int64, on events: [ActivityEvent],
+                               tagger: Tagger) -> RulePreview {
+        var preview = RulePreview()
+        let conditions = conditions.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !conditions.isEmpty, let position = tagger.tags.firstIndex(where: { $0.id == tagID }) else { return preview }
+        var places: [String: TimeInterval] = [:]
+        for e in events where conditions.allSatisfy({ $0.matches(e) }) {
+            preview.count += 1
+            preview.seconds += e.duration
+            places[item(for: e).map { "\(e.appName) · \($0.shortLabel)" } ?? e.appName, default: 0] += e.duration
+            // A tag set by hand, a session, or an earlier tag's rule stays in charge.
+            let current = tagger.primary(for: e)
+            guard current?.id != tagID, !tagger.isDecidedByHand(e) else { continue }
+            if let current, let other = tagger.tags.firstIndex(where: { $0.id == current.id }), other < position { continue }
+            preview.changed += e.duration
+        }
+        preview.examples = places.map { ItemTotal(label: $0.key, seconds: $0.value) }
+            .sorted { ($0.seconds, $1.label) > ($1.seconds, $0.label) }
+        return preview
+    }
+
+    /// A rule worth having, judged by what the user keeps tagging by hand.
+    public struct RuleSuggestion: Identifiable, Equatable, Sendable {
+        public let tag: Tag
+        public let condition: RuleCondition
+        /// The app or site it is about.
+        public let label: String
+        /// How many times it was tagged that way.
+        public let count: Int
+        public var id: String { "\(tag.id ?? 0)/\(condition.field.rawValue)/\(condition.value)" }
+    }
+
+    /// The same app or site given the same tag by hand on `minimum`
+    /// occasions, and never another one, is a rule waiting to be written.
+    public static func suggestions(_ events: [ActivityEvent], tagger: Tagger, minimum: Int = 3) -> [RuleSuggestion] {
+        struct Place: Hashable { let field: RuleField; let value: String }
+        var places: [Place: (label: String, tags: [Int64: Int], last: Date)] = [:]
+        for e in events where !e.isOffline {
+            guard let tag = tagger.manualTag(for: e), let tagID = tag.id else { continue }
+            let place = e.host.map { Place(field: .url, value: $0) } ?? Place(field: .app, value: e.bundleID)
+            var entry = places[place] ?? (e.host ?? e.appName, [:], .distantPast)
+            // Pieces of one sitting count once.
+            if e.start.timeIntervalSince(entry.last) >= 600 || entry.tags[tagID] == nil { entry.tags[tagID, default: 0] += 1 }
+            entry.last = e.end
+            places[place] = entry
+        }
+        return places.compactMap { place, entry -> RuleSuggestion? in
+            guard entry.tags.count == 1, let (tagID, count) = entry.tags.first, count >= minimum,
+                  let tag = tagger.tags.first(where: { $0.id == tagID }) else { return nil }
+            let condition = RuleCondition(field: place.field, op: place.field == .app ? .equals : .contains, value: place.value)
+            guard !tagger.hasRule(condition, for: tagID) else { return nil }
+            return RuleSuggestion(tag: tag, condition: condition, label: entry.label, count: count)
+        }
+        .sorted { ($0.count, $1.label) > ($1.count, $0.label) }
     }
 }

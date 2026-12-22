@@ -39,6 +39,20 @@ public final class SyncEngine {
         var url: String?
         /// Absent for what was in front; see `Layer`.
         var layer: Int?
+        /// Tags put on or taken off by hand.
+        var tags: [Mark]?
+    }
+
+    struct Mark: Codable {
+        var key: String?
+        var uid: String?
+        var name: String
+        var removed: Bool?
+
+        func tag(in tags: [Tag]) -> Tag? {
+            if let key { return tags.first { $0.key == key } }
+            return tags.first { $0.uid != nil && $0.uid == uid } ?? tags.first { $0.key == nil && $0.name == name }
+        }
     }
 
     /// One session in `sessions.json`. The tag is named, not numbered,
@@ -49,6 +63,7 @@ public final class SyncEngine {
         var targetMinutes: Int?
         var tagKey: String?
         var tagName: String
+        var tagUID: String?
     }
 
     private let store: EventStore
@@ -130,15 +145,20 @@ public final class SyncEngine {
             }
         }
 
+        let tags = Dictionary(uniqueKeysWithValues: try store.tags().compactMap { tag in tag.id.map { ($0, tag) } })
+        let marks = Dictionary(grouping: try store.manualTags(), by: \.eventID)
         let encoder = Self.encoder()
         var written = 0
         for day in days {
             let next = calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
             let file = events.appendingPathComponent(Self.dayKey(day, calendar: calendar) + ".jsonl")
-            let records = try store.localEvents(startingFrom: day, to: next).map {
-                Record(start: $0.start, end: $0.end, bundleID: $0.bundleID, appName: $0.appName,
-                       category: $0.category, title: $0.title, path: $0.path, url: $0.url,
-                       layer: $0.layer == 0 ? nil : $0.layer)
+            let records = try store.localEvents(startingFrom: day, to: next).map { event in
+                let own = (event.id.flatMap { marks[$0] } ?? []).compactMap { mark in
+                    tags[mark.tagID].map { Mark(key: $0.key, uid: $0.uid, name: $0.name, removed: mark.removed ? true : nil) }
+                }.sorted { ($0.name, $0.uid ?? "") < ($1.name, $1.uid ?? "") }
+                return Record(start: event.start, end: event.end, bundleID: event.bundleID, appName: event.appName,
+                              category: event.category, title: event.title, path: event.path, url: event.url,
+                              layer: event.layer == 0 ? nil : event.layer, tags: own.isEmpty ? nil : own)
             }
             if records.isEmpty {
                 try? fm.removeItem(at: file)
@@ -158,11 +178,10 @@ public final class SyncEngine {
         try store.setMeta("dirtyDays", nil)
         try store.setMeta("fullExport", nil)
 
-        let tags = Dictionary(uniqueKeysWithValues: try store.tags().compactMap { tag in tag.id.map { ($0, tag) } })
         let sessions = try store.sessions().filter(\.device.isEmpty).compactMap { session -> SessionEntry? in
             guard let tag = tags[session.tagID] else { return nil }
             return SessionEntry(start: session.start, end: session.end, targetMinutes: session.targetMinutes,
-                                tagKey: tag.key, tagName: tag.name)
+                                tagKey: tag.key, tagName: tag.name, tagUID: tag.uid)
         }
         let sessionsFile = ownFolder.appendingPathComponent("sessions.json")
         let sessionsData = try Self.encoder().encode(sessions)
@@ -179,6 +198,7 @@ public final class SyncEngine {
 
     private func importOthers(into result: inout Result) throws {
         let decoder = Self.decoder()
+        let tags = try store.tags()
         let folders = (try? fm.contentsOfDirectory(at: devicesFolder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         for dir in folders where dir.lastPathComponent != deviceID {
             guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
@@ -217,16 +237,18 @@ public final class SyncEngine {
                                                              path: record.path, url: record.url),
                                               start: record.start, end: record.end)
                     event.layer = record.layer ?? 0
-                    return event
+                    let marks = (record.tags ?? []).compactMap { mark in
+                        mark.tag(in: tags)?.id.map { (tagID: $0, removed: mark.removed ?? false) }
+                    }
+                    return (event: event, marks: marks)
                 }
                 try store.replaceRemote(device: id, day: day, stamp: stamp, with: imported)
                 result.importedDays += 1
             }
             if let data = try? Data(contentsOf: dir.appendingPathComponent("sessions.json")),
                let entries = try? decoder.decode([SessionEntry].self, from: data) {
-                let tags = try store.tags()
                 try store.replaceRemoteSessions(device: id, with: entries.compactMap { entry in
-                    let tag = tags.first { entry.tagKey != nil ? $0.key == entry.tagKey : ($0.key == nil && $0.name == entry.tagName) }
+                    let tag = Mark(key: entry.tagKey, uid: entry.tagUID, name: entry.tagName).tag(in: tags)
                     return tag?.id.map {
                         FocusSession(tagID: $0, start: entry.start, end: entry.end, targetMinutes: entry.targetMinutes)
                     }

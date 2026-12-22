@@ -606,13 +606,13 @@ final class TraceCoreTests: XCTestCase {
         ]
         let focus = Analyzer.focus(events, in: day, tagger: tagger, calendar: utc)
         XCTAssertEqual(focus.deepCount, 1)
-        XCTAssertEqual(focus.deepSeconds, 2400, accuracy: 0.001)
+        XCTAssertEqual(focus.deepSeconds, 2370, accuracy: 0.001)   // without the 30 s of mail
         XCTAssertEqual(focus.focusSeconds, 2970, accuracy: 0.001)
         XCTAssertEqual(focus.distractionSeconds, 600, accuracy: 0.001)
         XCTAssertEqual(focus.switches, 5)
         XCTAssertEqual(focus.interrupters.map(\.appName), ["Mail", "Safari"])
         XCTAssertEqual(focus.interrupters.first?.count, 2)
-        XCTAssertEqual(focus.deepShare, 2400.0 / 4200, accuracy: 0.001)
+        XCTAssertEqual(focus.deepShare, 2370.0 / 4200, accuracy: 0.001)
     }
 
     func testGoalsAreStoredSyncedAndStreaksCounted() throws {
@@ -660,7 +660,7 @@ final class TraceCoreTests: XCTestCase {
         let site = Sample(bundleID: "browser", appName: "Safari", url: "https://www.example.org/docs")
         let subdomain = Sample(bundleID: "browser", appName: "Safari", url: "https://docs.example.org")
         let rows = [event(file, 0, 120), event(other, 120, 180), event(site, 180, 360), event(subdomain, 360, 400)]
-        let filters: [ActivityFilter] = [.app("editor", "Editor"), .file(try XCTUnwrap(file.path)), .project("Trace")]
+        let filters: [ActivityFilter] = [.app("editor", "Editor"), .file(try XCTUnwrap(file.path)), .project("/Users/me/Developer/Trace", "Trace")]
         for filter in filters {
             XCTAssertEqual(rows.filter { filter.includes($0, projects: projects) }, [rows[0]])
         }

@@ -44,6 +44,11 @@ public struct ActivityEvent: Codable, Identifiable, Equatable, Sendable,
 
     public var isLocal: Bool { device.isEmpty }
 
+    /// Stands in for an app in records of time away from the Mac, which the
+    /// user writes down afterwards: a meeting, reading on paper, lunch.
+    public static let offlineBundleID = "dev.trace.offline"
+    public var isOffline: Bool { bundleID == Self.offlineBundleID }
+
     public init(sample: Sample, start: Date, end: Date) {
         self.start = start
         self.end = end
@@ -169,18 +174,21 @@ public enum AbsenceRule {
     }
 }
 
-/// A daily target for a tag: at least, or at most, so many minutes.
+/// A target for a tag: at least, or at most, so many minutes a day or a week.
 public struct Goal: Codable, Identifiable, Hashable, Sendable, FetchableRecord, MutablePersistableRecord {
     public enum Kind: String, Codable, Sendable, CaseIterable { case atLeast, atMost }
+    public enum Period: String, Codable, Sendable, CaseIterable { case day, week }
 
     public var id: Int64?
     public var tagID: Int64
     public var kind: Kind
     public var minutes: Int
+    public var period: Period
 
     public static let databaseTableName = "goal"
 
-    public init(id: Int64? = nil, tagID: Int64, kind: Kind, minutes: Int) {
+    public init(id: Int64? = nil, tagID: Int64, kind: Kind, minutes: Int, period: Period = .day) {
+        self.period = period
         self.id = id
         self.tagID = tagID
         self.kind = kind
@@ -193,9 +201,30 @@ public struct Goal: Codable, Identifiable, Hashable, Sendable, FetchableRecord, 
 
     public var seconds: TimeInterval { TimeInterval(minutes * 60) }
 
-    /// Whether a day with `spent` seconds on the tag meets the goal.
+    /// Whether a day (or week) with `spent` seconds on the tag meets the goal.
     public func isMet(by spent: TimeInterval) -> Bool {
         kind == .atLeast ? spent >= seconds : spent <= seconds
+    }
+
+    /// Something about a goal worth telling the user while it happens.
+    public enum Alert: String, Sendable, CaseIterable {
+        /// "At least" has been met.
+        case reached
+        /// "At most" is about to be used up.
+        case nearLimit
+        /// "At most" has been used up.
+        case overLimit
+    }
+
+    /// What there is to say once `spent` seconds have gone to the tag. Near
+    /// the limit means a fifth of it left, and never more than a quarter hour.
+    public func alert(at spent: TimeInterval) -> Alert? {
+        switch kind {
+        case .atLeast: return spent >= seconds ? .reached : nil
+        case .atMost:
+            if spent > seconds { return .overLimit }
+            return seconds - spent <= min(seconds * 0.2, 900) ? .nearLimit : nil
+        }
     }
 }
 
@@ -213,6 +242,8 @@ public struct Tag: Codable, Identifiable, Hashable, Sendable,
     /// The tag's name in particular languages, by code ("en", "zh-Hans",
     /// "ru"). A language without one shows `name`, translated for a preset.
     public var names: [String: String]?
+    /// Tells a custom tag apart on every Mac, whatever it is renamed to.
+    public var uid: String?
 
     public static let databaseTableName = "tag"
 
@@ -287,6 +318,18 @@ public struct TaggingSnapshot: Codable, Equatable, Sendable {
         public var value: String
     }
 
+    /// A rule with more than one condition. Kept apart from `rules`: a Mac on
+    /// an older version would otherwise apply its first condition alone.
+    public struct CombinedEntry: Codable, Equatable, Sendable {
+        public var conditions: [RuleEntry]
+    }
+
+    public struct ProjectEntry: Codable, Equatable, Sendable {
+        public var id: String
+        public var name: String?
+        public var into: String?
+    }
+
     public struct TagEntry: Codable, Equatable, Sendable {
         public var key: String?
         public var name: String
@@ -297,6 +340,10 @@ public struct TaggingSnapshot: Codable, Equatable, Sendable {
         public var role: TagRole?
         public var goal: GoalEntry?
         public var names: [String: String]?
+        public var combined: [CombinedEntry]?
+        /// A goal per week; `goal` is per day, as older versions know it.
+        public var weekGoal: GoalEntry?
+        public var uid: String?
     }
 
     public struct GoalEntry: Codable, Equatable, Sendable {
@@ -306,6 +353,46 @@ public struct TaggingSnapshot: Codable, Equatable, Sendable {
 
     public var updated: Date
     public var tags: [TagEntry]
+    /// Which fields the writer knows. Nil from versions before 1.0, whose
+    /// snapshots say nothing about combined rules, weekly goals or projects.
+    public var format: Int?
+    public var projects: [ProjectEntry]?
+    /// Sites counted towards a project, by host.
+    public var projectSites: [String: String]?
+
+    public static let currentFormat = 2
+}
+
+/// What the user changed about a project that was found by its folder: its
+/// name, or that it belongs to another project.
+public struct ProjectInfo: Codable, Identifiable, Hashable, Sendable, FetchableRecord, PersistableRecord {
+    /// `ProjectResolver.Project.id` as found, or one of its own for a project
+    /// that has no folder.
+    public var id: String
+    public var name: String?
+    /// The project this one is counted as.
+    public var into: String?
+
+    public static let databaseTableName = "project"
+
+    public init(id: String, name: String? = nil, into: String? = nil) {
+        self.id = id
+        self.name = name
+        self.into = into
+    }
+}
+
+/// A site whose pages count towards a project.
+public struct ProjectSite: Codable, Hashable, Sendable, FetchableRecord, PersistableRecord {
+    public var host: String
+    public var project: String
+
+    public static let databaseTableName = "projectSite"
+
+    public init(host: String, project: String) {
+        self.host = host
+        self.project = project
+    }
 }
 
 /// A tag the user put on, or took off, one specific event by hand.
@@ -332,27 +419,16 @@ public enum RuleOp: String, Codable, CaseIterable, Sendable {
     case equals, contains, hasPrefix
 }
 
-/// A condition that applies a tag automatically.
-public struct Rule: Codable, Identifiable, Hashable, Sendable,
-    FetchableRecord, MutablePersistableRecord {
-    public var id: Int64?
-    public var tagID: Int64
+/// One thing a rule looks for.
+public struct RuleCondition: Codable, Hashable, Sendable {
     public var field: RuleField
     public var op: RuleOp
     public var value: String
 
-    public static let databaseTableName = "rule"
-
-    public init(id: Int64? = nil, tagID: Int64, field: RuleField, op: RuleOp, value: String) {
-        self.id = id
-        self.tagID = tagID
+    public init(field: RuleField, op: RuleOp, value: String) {
         self.field = field
         self.op = op
         self.value = value
-    }
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
     }
 
     public func matches(_ e: ActivityEvent) -> Bool {
@@ -375,5 +451,44 @@ public struct Rule: Codable, Identifiable, Hashable, Sendable,
             case .hasPrefix: return hay.hasPrefix(needle)
             }
         }
+    }
+}
+
+/// Applies a tag automatically to what meets its condition, or all of them
+/// when there are several.
+public struct Rule: Codable, Identifiable, Hashable, Sendable,
+    FetchableRecord, MutablePersistableRecord {
+    public var id: Int64?
+    public var tagID: Int64
+    public var field: RuleField
+    public var op: RuleOp
+    public var value: String
+    /// Further conditions, all of which have to be met as well.
+    public var also: [RuleCondition]?
+
+    public static let databaseTableName = "rule"
+
+    public init(id: Int64? = nil, tagID: Int64, conditions: [RuleCondition]) {
+        let first = conditions.first ?? RuleCondition(field: .app, op: .equals, value: "")
+        self.init(id: id, tagID: tagID, field: first.field, op: first.op, value: first.value)
+        also = conditions.count > 1 ? Array(conditions.dropFirst()) : nil
+    }
+
+    public var conditions: [RuleCondition] { [RuleCondition(field: field, op: op, value: value)] + (also ?? []) }
+
+    public init(id: Int64? = nil, tagID: Int64, field: RuleField, op: RuleOp, value: String) {
+        self.id = id
+        self.tagID = tagID
+        self.field = field
+        self.op = op
+        self.value = value
+    }
+
+    public mutating func didInsert(_ inserted: InsertionSuccess) {
+        id = inserted.rowID
+    }
+
+    public func matches(_ e: ActivityEvent) -> Bool {
+        conditions.allSatisfy { $0.matches(e) }
     }
 }

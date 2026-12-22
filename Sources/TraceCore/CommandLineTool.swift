@@ -188,6 +188,7 @@ public enum CommandLineTool {
 
         let range = try range(options, now: now, calendar: calendar)
         let tagger = try store.tagger()
+        projects.apply(try store.projectInfos(), sites: try store.projectSites())
         if options.command == "sessions" { return try sessions(store, range, now, options, output) }
 
         var events = try store.events(from: range.start, to: range.end)
@@ -206,7 +207,7 @@ public enum CommandLineTool {
         }
         if let wanted = options.project {
             events = events.filter { event in
-                event.path.flatMap(projects.project(for:)).map { same($0.name, wanted) } ?? false
+                projects.project(for: event).map { same($0.name, wanted) } ?? false
             }
         }
         return options.command == "events"
@@ -228,7 +229,10 @@ public enum CommandLineTool {
             Array(list.prefix(options.limit ?? (options.format == .json ? .max : 10)))
         }
         let apps = top(report.byApp), sites = top(report.sites), files = top(report.files)
-        let projectTotals = top(report.projects)
+        // By name, as --project asks for them.
+        let projectTotals = top(Dictionary(grouping: report.projects, by: \.label)
+            .map { ItemTotal(label: $0.key, seconds: $0.value.reduce(0) { $0 + $1.seconds }) }
+            .sorted { $0.seconds > $1.seconds })
 
         if options.format == .json {
             func tags(_ totals: [TagTotal]) -> [[String: Any]] {
@@ -331,17 +335,20 @@ public enum CommandLineTool {
                 let goal = goals.first { $0.tagID == tag.id }
                 return ["name": tag.name, "key": tag.key ?? NSNull(), "enabled": tag.enabled,
                         "role": roles[tag.role] ?? "neutral",
-                        "goal": goal.map { ["kind": $0.kind == .atLeast ? "at_least" : "at_most", "minutes": $0.minutes] as Any }
+                        "goal": goal.map { ["kind": $0.kind == .atLeast ? "at_least" : "at_most", "minutes": $0.minutes, "per": $0.period.rawValue] as Any }
                             ?? NSNull(),
-                        "rules": rules.filter { $0.tagID == tag.id }.map {
-                            ["field": $0.field.rawValue, "op": $0.op.rawValue, "value": $0.value]
+                        "rules": rules.filter { $0.tagID == tag.id }.map { rule -> [String: Any] in
+                            func entry(_ c: RuleCondition) -> [String: Any] { ["field": c.field.rawValue, "op": c.op.rawValue, "value": c.value] }
+                            var result = entry(rule.conditions[0])
+                            if let also = rule.also { result["and"] = also.map(entry) }
+                            return result
                         }]
             }])
         }
         var lines: [String] = []
         for tag in tags {
             let count = rules.filter { $0.tagID == tag.id }.count
-            let goal = goals.first { $0.tagID == tag.id }.map { "  goal: \($0.kind == .atLeast ? "at least" : "at most") \($0.minutes)m" } ?? ""
+            let goal = goals.first { $0.tagID == tag.id }.map { "  goal: \($0.kind == .atLeast ? "at least" : "at most") \($0.minutes)m\($0.period == .week ? " a week" : "")" } ?? ""
             lines.append(Output.pad(tag.name, to: 16) + "  \(count) rule\(count == 1 ? "" : "s")"
                 + goal + (tag.enabled ? "" : "  (off)"))
         }

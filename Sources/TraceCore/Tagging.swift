@@ -8,8 +8,9 @@ import Foundation
 public struct Tagger: Sendable {
     public let tags: [Tag]
     private let rules: [Rule]
-    /// Per tag in `tags`, its rules with the value already lowercased.
-    private let compiled: [[CompiledRule]]
+    /// Per tag in `tags`, its rules, each as conditions that all have to
+    /// hold, with the values already lowercased.
+    private let compiled: [[[CompiledRule]]]
     /// What the rules gave for events seen before. Rules are checked for
     /// every event on every redraw, so this is what keeps the views quick.
     private let cache: MatchCache
@@ -32,8 +33,8 @@ public struct Tagger: Sendable {
             let byTag = Dictionary(grouping: rules, by: \.tagID)
             compiled = self.tags.map { tag in
                 (tag.id.flatMap { byTag[$0] } ?? []).compactMap { rule in
-                    let needle = rule.value.lowercased()
-                    return needle.isEmpty ? nil : CompiledRule(field: rule.field, op: rule.op, needle: needle)
+                    let conditions = rule.conditions.map { CompiledRule(field: $0.field, op: $0.op, needle: $0.value.lowercased()) }
+                    return conditions.contains { $0.needle.isEmpty } ? nil : conditions
                 }
             }
             cache = MatchCache()
@@ -54,7 +55,7 @@ public struct Tagger: Sendable {
         if let known = cache.value(for: key) { return known }
         let fields = LoweredFields(event)
         var result: [Tag] = []
-        for (index, tag) in tags.enumerated() where compiled[index].contains(where: { $0.matches(fields) }) {
+        for (index, tag) in tags.enumerated() where compiled[index].contains(where: { $0.allSatisfy { $0.matches(fields) } }) {
             result.append(tag)
         }
         cache.set(result, for: key)
@@ -94,6 +95,21 @@ public struct Tagger: Sendable {
             return tags(for: event).first
         }
         return automatic(for: event).first
+    }
+
+    /// The tag the user put on this very record, if any.
+    public func manualTag(for event: ActivityEvent) -> Tag? {
+        guard let set = event.id.flatMap({ added[$0] }) else { return nil }
+        return tags.first { $0.id.map(set.contains) ?? false }
+    }
+
+    /// Whether a manual tag or a session, not a rule, gives the event its tag.
+    public func isDecidedByHand(_ event: ActivityEvent) -> Bool {
+        manualTag(for: event) != nil || sessionTag(for: event) != nil
+    }
+
+    func hasRule(_ condition: RuleCondition, for tagID: Int64) -> Bool {
+        rules.contains { $0.tagID == tagID && $0.conditions == [condition] }
     }
 
     /// Whether `tag` is on `event` because the user put it there.
