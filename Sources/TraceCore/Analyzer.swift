@@ -172,7 +172,7 @@ public struct TreeNode: Identifiable, Sendable {
     public var children: [TreeNode]?
 }
 
-public enum TreeMode: Sendable { case byTag, byApp, byProject }
+public enum TreeMode: Sendable { case byTag, byApp, byProject, byDocument }
 
 public enum Analyzer {
     struct Item { let kind: TreeNode.Kind; let label: String; let shortLabel: String; let page: String? }
@@ -501,6 +501,12 @@ public enum Analyzer {
             }
         case .byApp:
             return appNodes(leaves, prefix: "app", tag: nil)
+        case .byDocument:
+            // Files and sites only, whichever app they were open in.
+            return grouped(leaves.filter { $0.item?.kind == .file || $0.item?.kind == .web }) { $0.item!.label }.compactMap { group in
+                let tag = grouped(group) { $0.tag?.id ?? 0 }.first?.first?.tag
+                return itemNodes(group, prefix: "document", tag: tag)?.first
+            }
         case .byTag:
             return grouped(leaves) { $0.tag?.id ?? 0 }.map { group in
                 let tag = group[0].tag

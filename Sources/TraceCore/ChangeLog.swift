@@ -123,7 +123,7 @@ extension EventStore {
     }
 
     private static func latest(_ db: Database) throws -> ActivityEvent? {
-        try ActivityEvent.filter(Column("device") == "" && Column("layer") == 0)
+        try ActivityEvent.filter(EventStore.own && Column("layer") == 0)
             .order(Column("start").desc, Column("id").desc).fetchOne(db)
     }
 

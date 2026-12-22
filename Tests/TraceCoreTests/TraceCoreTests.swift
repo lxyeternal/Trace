@@ -19,7 +19,8 @@ final class TraceCoreTests: XCTestCase {
 
         let events = try store.events(from: t0 - 1, to: t0 + 100)
         XCTAssertEqual(events.count, 2)
-        XCTAssertEqual(events[0].duration, 4, accuracy: 0.001)
+        // Up to the moment B was seen, so that nothing falls between them.
+        XCTAssertEqual(events[0].duration, 6, accuracy: 0.001)
         XCTAssertEqual(events[1].title, "B.swift")
     }
 
@@ -34,7 +35,7 @@ final class TraceCoreTests: XCTestCase {
         let tree = Analyzer.tree(events, in: range, tagger: try store.tagger(), mode: .byApp)
         let chats = try XCTUnwrap(tree.first?.children)
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: chats.map { ($0.label, $0.seconds) }),
-                       ["One": 4, "Two": 2])
+                       ["One": 6, "Two": 4])
     }
 
     func testHeartbeatStartsNewEventAfterLongGap() throws {
@@ -466,7 +467,7 @@ final class TraceCoreTests: XCTestCase {
         let range = DateInterval(start: t0 - 10, duration: 3600)
         let report = Analyzer.report(try b.events(from: range.start, to: range.end), in: range, tagger: try b.tagger())
         XCTAssertEqual(report.byDevice.map(\.label), ["mac-a", ""])
-        XCTAssertEqual(report.byDevice.map(\.seconds), [60, 20])
+        XCTAssertEqual(report.byDevice.map(\.seconds), [70, 20])
     }
 
     func testWiderPresetsCoverCommonAppsAndSites() throws {
@@ -695,6 +696,30 @@ final class TraceCoreTests: XCTestCase {
         XCTAssertEqual(tree[0].children?.first?.label, "Xcode")
         let report = Analyzer.report(events, in: day, tagger: try store.tagger(), calendar: utc, projects: resolver)
         XCTAssertEqual(report.projects.map(\.label), ["app"])
+    }
+
+    func testFilesAndSitesAreListedWhicheverAppTheyWereOpenIn() throws {
+        let store = try EventStore()
+        let day = DateInterval(start: t0 - 10, duration: 86_400)
+        let path = "/Users/me/code/app/View.swift"
+        let events = [
+            event(Sample(bundleID: "com.apple.dt.Xcode", appName: "Xcode", title: "View.swift", path: path), 0, 600),
+            event(Sample(bundleID: "com.microsoft.VSCode", appName: "Code", title: "View.swift", path: path), 600, 900),
+            event(Sample(bundleID: "com.apple.Safari", appName: "Safari", title: "Docs", url: "https://developer.apple.com/a"), 900, 1100),
+            event(Sample(bundleID: "org.zotero.zotero", appName: "Zotero", title: "Library"), 1100, 5000),
+        ]
+        let list = Analyzer.tree(events, in: day, tagger: try store.tagger(), mode: .byDocument)
+        XCTAssertEqual(list.map(\.kind), [.file, .web])
+        XCTAssertEqual(list.map(\.seconds), [900, 200])
+        XCTAssertEqual(list[1].children?.map(\.label), ["Docs"])
+    }
+
+    func testFirstRecordIsTheOldest() throws {
+        let store = try EventStore()
+        XCTAssertNil(try store.firstRecord())
+        try store.insert([event(mail(), 600, 900)])
+        try store.insert([event(xcode("A.swift"), 0, 600)])
+        XCTAssertEqual(try XCTUnwrap(store.firstRecord()).timeIntervalSince(t0), 0, accuracy: 0.001)
     }
 
     func testReviewComparesWithThePeriodBefore() throws {

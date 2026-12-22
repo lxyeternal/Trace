@@ -33,11 +33,18 @@ public enum DemoData {
             [Stay(from: 615, to: 627, sample: app("com.apple.mail", "Mail", title: "Inbox")),
              Stay(from: 627, to: 640, sample: app("com.apple.MobileSMS", "Messages", title: "Design team"))],
             [Stay(from: 640, to: 700, sample: xcode("EventStore.swift", "Sources/TraceCore")),
-             Stay(from: 700, to: 715, sample: safari("groue/GRDB.swift: A toolkit for SQLite databases",
+             Stay(from: 700, to: 703, sample: safari("Newest questions tagged sqlite", "https://stackoverflow.com/questions/tagged/sqlite")),
+             Stay(from: 703, to: 712, sample: safari("groue/GRDB.swift: A toolkit for SQLite databases",
                                                      "https://github.com/groue/GRDB.swift")),
-             Stay(from: 715, to: 725, sample: safari("ActivityWatch/activitywatch",
-                                                     "https://github.com/ActivityWatch/activitywatch"))],
-            [Stay(from: 790, to: 819, sample: safari("Accessibility API",
+             Stay(from: 712, to: 714, sample: safari("Issues · groue/GRDB.swift", "https://github.com/groue/GRDB.swift/issues")),
+             Stay(from: 714, to: 721, sample: safari("ActivityWatch/activitywatch",
+                                                     "https://github.com/ActivityWatch/activitywatch")),
+             Stay(from: 721, to: 725, sample: safari("groue/GRDB.swift: A toolkit for SQLite databases",
+                                                     "https://github.com/groue/GRDB.swift"))],
+            [Stay(from: 790, to: 806, sample: safari("Accessibility API",
+                                                     "https://developer.apple.com/documentation/accessibility")),
+             Stay(from: 806, to: 811, sample: safari("Accessibility - Wikipedia", "https://en.wikipedia.org/wiki/Accessibility")),
+             Stay(from: 811, to: 819, sample: safari("Accessibility API",
                                                      "https://developer.apple.com/documentation/accessibility")),
              Stay(from: 819, to: 840, sample: safari("AXUIElement | Apple Developer Documentation",
                                                      "https://developer.apple.com/documentation/applicationservices/axuielement"))],
@@ -52,7 +59,7 @@ public enum DemoData {
             [Stay(from: 1030, to: 1090, sample: xcode("TimelineView.swift", "Sources/Trace/Views")),
              Stay(from: 1090, to: 1100, sample: terminal),
              Stay(from: 1100, to: 1115, sample: xcode("Package.swift", ""))],
-            [Stay(from: 1150, to: 1185, sample: safari("Platforms State of the Union",
+            [Stay(from: 1150, to: 1185, sample: safari("Chess opening traps explained",
                                                        "https://www.youtube.com/watch"))],
         ]
     }
@@ -102,6 +109,19 @@ public enum DemoData {
             entries.append(CalendarEntry(title: "Release day", start: start, end: end, calendar: "Work", color: work, allDay: true))
         }
         return entries
+    }
+
+    /// A few hours on a second Mac, part of them while the first was in use.
+    public static func otherMac(now: Date = Date(), days: Int = 28, calendar: Calendar = .current) -> [ActivityEvent] {
+        let stays: [(Int, Int, Sample)] = [
+            (930, 958, app("com.apple.Safari", "Safari", title: "Trace: pull requests", url: "https://github.com/Trace/pulls")),
+            (1110, 1148, app("com.apple.iWork.Keynote", "Keynote", title: "Launch.key")),
+            (1190, 1236, app("com.apple.TV", "TV", title: "Library")),
+        ]
+        return (0..<days).flatMap { back -> [ActivityEvent] in
+            guard let start = calendar.date(byAdding: .day, value: -back, to: calendar.startOfDay(for: now)) else { return [] }
+            return stays.map { ActivityEvent(sample: $0.2, start: start.addingTimeInterval(Double($0.0) * 60), end: start.addingTimeInterval(Double($0.1) * 60)) }
+        }
     }
 
     /// Background records to go with `events`, generated the same way.

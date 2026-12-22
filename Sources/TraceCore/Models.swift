@@ -60,6 +60,23 @@ public struct ActivityEvent: Codable, Identifiable, Equatable, Sendable,
         url = sample.url
     }
 
+    /// Written out by hand: a report reads a hundred thousand records, and the
+    /// generated decoding takes several times as long.
+    public init(row: Row) {
+        id = row["id"]
+        start = row["start"]
+        end = row["end"]
+        bundleID = row["bundleID"]
+        appName = row["appName"]
+        category = row["category"]
+        title = row["title"]
+        path = row["path"]
+        url = row["url"]
+        device = row["device"]
+        syncDay = row["syncDay"]
+        layer = row["layer"]
+    }
+
     public mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
     }

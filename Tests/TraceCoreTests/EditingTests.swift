@@ -164,6 +164,18 @@ final class EditingTests: XCTestCase {
         XCTAssertTrue(try store.manualTags().isEmpty)
     }
 
+    func testErasingAStretchKeepsWhatIsAroundIt() throws {
+        let store = try EventStore()
+        var sound = event("Music", 0, 300)
+        sound.layer = Layer.audio.rawValue
+        try store.insert([event("A", 0, 100), event("B", 100, 200), event("C", 200, 300), sound])
+        let change = try XCTUnwrap(store.recordingChange(calendar: utc) { try store.erase(from: t0 + 50, to: t0 + 250) })
+        XCTAssertEqual(try spans(store), ["A 0-50", "C 250-300"])
+        XCTAssertEqual(try store.background(from: t0, to: t0 + 300).map { Int($0.duration) }, [50, 50])
+        try store.revert(change, calendar: utc)
+        XCTAssertEqual(try spans(store), ["A 0-100", "B 100-200", "C 200-300"])
+    }
+
     func testTimeAwayFillsOnlyTheGaps() throws {
         let store = try EventStore()
         let sample = Sample(bundleID: "mail", appName: "Mail")
@@ -338,6 +350,31 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(most.alert(at: 2880), .nearLimit)
         XCTAssertEqual(most.alert(at: 3601), .overLimit)
         XCTAssertNil(Goal(tagID: 1, kind: .atMost, minutes: 600).alert(at: 34_000))      // more than a quarter hour left
+    }
+
+    // MARK: Speed
+
+    func testARecordLongerThanADayIsFoundOnEachOfItsDays() throws {
+        let store = try EventStore()
+        let day = 86400.0
+        try store.insert([ActivityEvent(sample: Sample(bundleID: "a", appName: "Long"), start: t0, end: t0 + 5 * day),
+                          ActivityEvent(sample: Sample(bundleID: "b", appName: "Short"), start: t0 + 3 * day - 60, end: t0 + 3 * day + 60),
+                          ActivityEvent(sample: Sample(bundleID: "c", appName: "Before"), start: t0 + 3 * day - 600, end: t0 + 3 * day)])
+        XCTAssertEqual(try store.events(from: t0 + 3 * day, to: t0 + 4 * day).map(\.appName), ["Long", "Short"])
+        XCTAssertEqual(try store.events(from: t0 + 5 * day, to: t0 + 6 * day).count, 0)
+    }
+
+    /// Opening a day must not take longer the more days there are.
+    func testAPeriodIsLookedUpInAnIndexFromBothEnds() throws {
+        let queue = try DatabaseQueue()
+        try EventStore.migrator.migrate(queue)
+        let plan = try queue.read { db -> [String] in
+            let request = EventStore.overlapping(t0, t0 + 86400).filter(EventStore.own && Column("layer") == 0)
+            let statement = try request.makePreparedRequest(db).statement
+            return try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + statement.sql, arguments: statement.arguments).map { $0["detail"] }
+        }
+        XCTAssertTrue(plan.contains { $0.contains("event_on_start (start>? AND start<?)") }, "\(plan)")
+        XCTAssertTrue(plan.contains { $0.contains("event_long") }, "\(plan)")
     }
 
     // MARK: Older versions, other Macs, backups

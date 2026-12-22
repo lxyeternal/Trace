@@ -197,6 +197,12 @@ public final class EventStore: @unchecked Sendable {
                 """)
             try markDirty(db, days: Set(tagged.map { SyncEngine.dayKey($0) }))
         }
+        migrator.registerMigration("v9") { db in
+            // The few records longer than a day, so that `overlapping` can
+            // look at one day before a period instead of at all records.
+            try db.execute(sql: "CREATE INDEX event_long ON event(start) WHERE julianday(\"end\") - julianday(start) > 1")
+            try db.create(index: "event_on_bundle", on: "event", columns: ["bundleID", "layer"])
+        }
         return migrator
     }
 
@@ -211,17 +217,18 @@ public final class EventStore: @unchecked Sendable {
     ///
     /// `forceNew` starts a new event even if nothing changed, so that a
     /// session boundary falls between two events instead of inside one.
+    ///
+    /// Moving on to something else also ends the record before it at `now`:
+    /// samples are a couple of seconds apart, and with hundreds of changes a
+    /// day the time between them would add up to minutes nobody accounts for.
+    /// `follows` is false when something that is not recorded came in between.
     public func heartbeat(_ sample: Sample, at now: Date, pulse: TimeInterval = 15,
-                          forceNew: Bool = false) throws -> ActivityEvent {
+                          forceNew: Bool = false, follows: Bool = true) throws -> ActivityEvent {
         try writeQuietly { db in
-            if !forceNew, var last = try ActivityEvent.filter(Column("device") == "" && Column("layer") == 0)
-                .order(Column("start").desc, Column("id").desc).fetchOne(db),
-               last.matches(sample),
-               now >= last.end,
-               now.timeIntervalSince(last.end) <= pulse {
+            if follows, var last = try Self.latest(db, at: now, pulse: pulse) {
                 last.end = now
                 try last.update(db)
-                return last
+                if !forceNew, last.matches(sample) { return last }
             }
             var event = ActivityEvent(sample: sample, start: now, end: now)
             try event.insert(db)
@@ -229,11 +236,29 @@ public final class EventStore: @unchecked Sendable {
         }
     }
 
+    /// The record still running at `now`.
+    private static func latest(_ db: Database, at now: Date, pulse: TimeInterval) throws -> ActivityEvent? {
+        guard let last = try ActivityEvent.filter(own && Column("layer") == 0)
+            .order(Column("start").desc, Column("id").desc).fetchOne(db),
+              // What was written down by hand ends when the user said.
+              !last.isOffline, now >= last.end, now.timeIntervalSince(last.end) <= pulse else { return nil }
+        return last
+    }
+
+    /// Ends the running record at `now`, when what comes next is not recorded.
+    public func finishLast(at now: Date, pulse: TimeInterval = 15) throws {
+        try writeQuietly { db in
+            guard var last = try Self.latest(db, at: now, pulse: pulse) else { return }
+            last.end = now
+            try last.update(db)
+        }
+    }
+
     /// Cuts the latest event back to `date`, used when the user turns out to
     /// have been idle since then.
     public func trimLast(to date: Date) throws {
         try writeQuietly { db in
-            guard var last = try ActivityEvent.filter(Column("device") == "" && Column("layer") == 0)
+            guard var last = try ActivityEvent.filter(Self.own && Column("layer") == 0)
                 .order(Column("start").desc, Column("id").desc).fetchOne(db),
                   last.end > date else { return }
             last.end = max(last.start, date)
@@ -241,23 +266,60 @@ public final class EventStore: @unchecked Sendable {
         }
     }
 
+    /// This Mac's own records. The plus keeps SQLite from going through the
+    /// index on the device, which holds nearly every record.
+    static let own = SQL("+device = ''").sqlExpression
+
+    /// What overlaps `[from, to)`, oldest first. Almost every record is shorter
+    /// than a day, so those that began up to a day before the period are looked
+    /// at, and the longer ones have an index of their own.
+    static func overlapping(_ from: Date, _ to: Date) -> QueryInterfaceRequest<ActivityEvent> {
+        ActivityEvent
+            .filter(literal: """
+                "end" > \(from) AND ((start >= \(from.addingTimeInterval(-86400)) AND start < \(to))
+                    OR (julianday("end") - julianday(start) > 1 AND start < \(to)))
+                """)
+            .order(literal: "+start")
+    }
+
     /// Events overlapping `[from, to)`, oldest first.
     public func events(from: Date, to: Date) throws -> [ActivityEvent] {
         try db.read { db in
-            try ActivityEvent
-                .filter(Column("layer") == 0 && Column("end") > from && Column("start") < to)
-                .order(Column("start"))
-                .fetchAll(db)
+            try Self.overlapping(from, to).filter(Column("layer") == 0).fetchAll(db)
+        }
+    }
+
+    /// Records of any day with `text` in their app, title, file or address,
+    /// the latest first. `device` narrows it to one Mac.
+    public func search(_ text: String, device: String? = nil, limit: Int = 1000) throws -> [ActivityEvent] {
+        let needle = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+        // The database only knows the case of English letters.
+        let spellings = Set([needle, needle.lowercased(), needle.uppercased(), needle.prefix(1).uppercased() + needle.dropFirst().lowercased()])
+        let patterns = (needle.allSatisfy(\.isASCII) ? [needle] : Array(spellings)).map { word in
+            "%" + ["\\", "%", "_"].reduce(word) { $0.replacingOccurrences(of: $1, with: "\\" + $1) } + "%"
+        }
+        let matches = patterns.map { pattern in
+            ["appName", "title", "path", "url"].map { Column($0).like(pattern, escape: "\\") }.joined(operator: .or)
+        }.joined(operator: .or)
+        return try db.read { db in
+            var request = ActivityEvent.filter(Column("layer") == 0).filter(matches)
+            if let device { request = request.filter(Column("device") == device) }
+            return try request.order(Column("start").desc).limit(limit).fetchAll(db)
+        }
+    }
+
+    /// When the first record begins.
+    public func firstRecord() throws -> Date? {
+        try db.read { db in
+            try ActivityEvent.filter(Column("layer") == 0).order(Column("start")).fetchOne(db)?.start
         }
     }
 
     /// What ran in the background (sound, microphone) overlapping `[from, to)`.
     public func background(from: Date, to: Date) throws -> [ActivityEvent] {
         try db.read { db in
-            try ActivityEvent
-                .filter(Column("layer") > 0 && Column("end") > from && Column("start") < to)
-                .order(Column("start"))
-                .fetchAll(db)
+            try Self.overlapping(from, to).filter(Column("layer") > 0).fetchAll(db)
         }
     }
 
@@ -270,7 +332,7 @@ public final class EventStore: @unchecked Sendable {
         try writeQuietly { db in
             for item in active where item.layer != .front {
                 if var last = try ActivityEvent
-                    .filter(Column("device") == "" && Column("layer") == item.layer.rawValue && Column("bundleID") == item.bundleID)
+                    .filter(Self.own && Column("layer") == item.layer.rawValue && Column("bundleID") == item.bundleID)
                     .order(Column("id").desc).fetchOne(db),
                    now >= last.end, now.timeIntervalSince(last.end) <= pulse {
                     last.end = now
@@ -681,7 +743,7 @@ public final class EventStore: @unchecked Sendable {
     func localEvents(startingFrom from: Date, to: Date) throws -> [ActivityEvent] {
         try db.read { db in
             try ActivityEvent
-                .filter(Column("device") == "" && Column("start") >= from && Column("start") < to)
+                .filter(Self.own && Column("start") >= from && Column("start") < to)
                 .order(Column("start"))
                 .fetchAll(db)
         }
@@ -689,7 +751,7 @@ public final class EventStore: @unchecked Sendable {
 
     func firstLocalStart() throws -> Date? {
         try db.read { db in
-            try ActivityEvent.filter(Column("device") == "").order(Column("start")).fetchOne(db)?.start
+            try ActivityEvent.filter(Self.own).order(Column("start")).fetchOne(db)?.start
         }
     }
 

@@ -5,12 +5,12 @@ import GRDB
 /// in front can be edited: another Mac's come back as they were at the next
 /// sync.
 extension EventStore {
-    private static var editable: SQLExpression { Column("device") == "" && Column("layer") == 0 }
+    private static var editable: SQLExpression { own && Column("layer") == 0 }
 
     /// Ends the record that runs across `moment` there and starts a second
     /// one with the rest. Tags put on it by hand stay on both parts.
     static func cut(_ db: Database, at moment: Date) throws {
-        let across = try ActivityEvent.filter(editable && Column("start") < moment && Column("end") > moment).fetchAll(db)
+        let across = try overlapping(moment, moment).filter(editable).fetchAll(db)
         for var event in across {
             guard let id = event.id else { continue }
             var tail = event
@@ -42,7 +42,7 @@ extension EventStore {
             // Out of the way first, or the cuts would go through it as well.
             let others = Self.editable && Column("id") != id
             for moment in [start, end] {
-                for var other in try ActivityEvent.filter(others && Column("start") < moment && Column("end") > moment).fetchAll(db) {
+                for var other in try Self.overlapping(moment, moment).filter(others).fetchAll(db) {
                     guard let otherID = other.id else { continue }
                     var tail = other
                     tail.id = nil
@@ -71,8 +71,7 @@ extension EventStore {
             guard events.count > 1, var kept = events.max(by: { $0.duration < $1.duration }), let keptID = kept.id,
                   let start = events.map(\.start).min(), let end = events.map(\.end).max() else { return nil }
             let chosen = events.compactMap(\.id)
-            let between = try ActivityEvent.filter(Self.editable && Column("start") < end && Column("end") > start
-                && Column("end") > Column("start") && !chosen.contains(Column("id"))).fetchCount(db)
+            let between = try Self.overlapping(start, end).filter(Self.editable && Column("end") > Column("start") && !chosen.contains(Column("id"))).fetchCount(db)
             guard between == 0 else { return nil }
             _ = try ActivityEvent.deleteAll(db, keys: chosen.filter { $0 != keptID })
             kept.start = start
@@ -114,6 +113,31 @@ extension EventStore {
         }
     }
 
+    /// Forgets everything this Mac recorded between two moments, sound and
+    /// open apps included. Records that reach across either end keep the rest.
+    public func erase(from: Date, to: Date) throws {
+        guard from < to else { return }
+        try db.write { db in
+            for var event in try Self.overlapping(from, to).filter(Self.own).fetchAll(db) {
+                guard let id = event.id else { continue }
+                if event.end > to {
+                    var tail = event
+                    tail.id = nil
+                    tail.start = to
+                    try tail.insert(db)
+                    try db.execute(sql: "INSERT INTO eventTag (eventID, tagID, removed) SELECT ?, tagID, removed FROM eventTag WHERE eventID = ?",
+                                   arguments: [tail.id, id])
+                }
+                if event.start < from {
+                    event.end = from
+                    try event.update(db)
+                } else {
+                    try event.delete(db)
+                }
+            }
+        }
+    }
+
     // MARK: Time away
 
     /// The parts of a period in which nothing was in front on this Mac.
@@ -125,8 +149,7 @@ extension EventStore {
         guard from < to else { return [] }
         var gaps: [DateInterval] = []
         var reach = from
-        for event in try ActivityEvent.filter(editable && Column("end") > from && Column("start") < to)
-            .order(Column("start")).fetchAll(db) {
+        for event in try overlapping(from, to).filter(editable).fetchAll(db) {
             if event.start.timeIntervalSince(reach) >= shortest { gaps.append(DateInterval(start: reach, end: event.start)) }
             reach = max(reach, event.end)
         }

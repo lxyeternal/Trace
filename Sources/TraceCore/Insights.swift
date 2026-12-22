@@ -144,6 +144,12 @@ public enum ActivityFilter: Equatable, Sendable {
         }
     }
 
+    /// A file by its name alone.
+    public var shortTitle: String {
+        if case .file(let path) = self { return (path as NSString).lastPathComponent }
+        return title
+    }
+
     public func includes(_ event: ActivityEvent, projects: ProjectResolver) -> Bool {
         switch self {
         case .app(let bundle, _): return event.bundleID == bundle
