@@ -9,6 +9,20 @@ struct TagFilterBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                if let filter = model.activityFilter {
+                    Button { model.activityFilter = nil } label: {
+                        HStack(spacing: 6) {
+                            Text(filter.title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .foregroundStyle(Theme.accent)
+                        .background(Theme.soft, in: Capsule())
+                    }
+                    .buttonStyle(RowFeedback(radius: 14))
+                    .help(L("Clear"))
+                    Divider().frame(height: 18)
+                }
                 chip(label: L("All"), color: Theme.ink, isOn: model.tagFilter == nil) { model.tagFilter = nil }
                 ForEach(model.summary.byTag) { total in
                     chip(label: tagName(total.tag), color: Palette.color(total.tag), isOn: model.tagFilter == total.id) {
@@ -19,7 +33,9 @@ struct TagFilterBar: View {
             .padding(.vertical, 1)
         }
         .accessibilityElement(children: .contain)
+        .frame(height: 32)
         .accessibilityLabel(L("Filter by tag"))
+        .id(model.activityFilter?.title)
     }
 
     private func chip(label: String, color: Color, isOn: Bool, action: @escaping () -> Void) -> some View {
@@ -36,7 +52,7 @@ struct TagFilterBar: View {
             .overlay(Capsule().strokeBorder(isOn ? .clear : Theme.line))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowFeedback(radius: 14))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
@@ -52,14 +68,14 @@ struct RecordsView: View {
     @Environment(\.pageWidth) private var pageWidth
 
     private var isFiltered: Bool {
-        model.tagFilter != nil || !model.query.trimmingCharacters(in: .whitespaces).isEmpty
+        model.activityFilter != nil || model.tagFilter != nil || !model.query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     var body: some View {
         let blocks = model.filteredBlocks
-        let selected = model.events.first { $0.id == model.selectedEventID }
-        let current = blocks.first { $0.start == model.selectedBlock }
-            ?? selected.flatMap { event in blocks.first { $0.start <= event.start && event.start < $0.end } }
+        let selected = events.first { $0.id == model.selectedEventID }
+        let current = selected.flatMap { event in blocks.first { $0.events.contains { $0.id == event.id } } }
+            ?? blocks.first { $0.start == model.selectedBlock }
             ?? blocks.last
 
         VStack(alignment: .leading, spacing: 20) {
@@ -67,6 +83,9 @@ struct RecordsView: View {
             // long list they would be out of sight.
             if let current {
                 DayStrip(blocks: blocks, current: current)
+                    .onChange(of: model.selectedEventID) { _, id in
+                        if id != nil { collapsed.remove(current.start) }
+                    }
             }
             if pageWidth < 860, selected != nil {
                 Inspector(event: selected, blocks: blocks)
@@ -109,6 +128,7 @@ struct RecordsView: View {
         } else {
             collapsed.remove(block.start)
             opened.insert(block.start)
+            model.selectedEventID = nil
             model.selectedBlock = block.start
         }
     }
@@ -169,11 +189,12 @@ struct RecordsView: View {
                 .frame(minHeight: 46)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RowFeedback())
             if isOpen {
                 VStack(spacing: 2) {
                     ForEach(rows) { event in
                         RecordRow(event: event, isSelected: event.id == selected?.id) {
+                            model.selectedBlock = block.start
                             model.selectedEventID = event.id
                         }
                     }
@@ -249,9 +270,10 @@ private struct DayStrip: View {
                                     tagger: model.tagger, maxGap: 5)
         VStack(alignment: .leading, spacing: 14) {
             DayTrace(scale: scale, blocks: blocks, now: model.isToday ? Date() : nil, height: 30,
-                     highlighted: current.start) { block in
+                     highlighted: current.start, onSelect: { block in
                 model.selectedBlock = block.start
-            }
+                model.selectedEventID = block.events.first?.id
+            })
             .accessibilityLabel(L("The whole day; click a session to magnify it"))
 
             VStack(alignment: .leading, spacing: 8) {

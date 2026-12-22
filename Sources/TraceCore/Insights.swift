@@ -69,6 +69,33 @@ public final class ProjectResolver: @unchecked Sendable {
     }
 }
 
+/// A precise selection from an overview ranking. Keep this separate from
+/// text search, so similarly named apps and projects cannot leak into it.
+public enum ActivityFilter: Equatable, Sendable {
+    case app(String, String), file(String), site(String), project(String)
+
+    public var title: String {
+        switch self {
+        case .app(_, let name), .file(let name), .site(let name), .project(let name): return name
+        }
+    }
+
+    public func includes(_ event: ActivityEvent, projects: ProjectResolver) -> Bool {
+        switch self {
+        case .app(let bundle, _): return event.bundleID == bundle
+        case .file(let path): return event.path == path
+        case .site(let host): return (event.path ?? "").isEmpty && event.host == host
+        case .project(let name): return event.path.flatMap { projects.project(for: $0)?.name } == name
+        }
+    }
+}
+
+extension ActivityEvent {
+    public func matchesSearch(_ needle: String) -> Bool {
+        needle.isEmpty || [appName, title, path ?? "", url ?? ""].contains { $0.localizedCaseInsensitiveContains(needle) }
+    }
+}
+
 // MARK: Gantt
 
 /// One bar in a lane of the day.

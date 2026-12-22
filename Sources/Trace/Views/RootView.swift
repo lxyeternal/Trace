@@ -31,6 +31,8 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var watcher: ActivityWatcher
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         content
         .ignoresSafeArea()
@@ -51,7 +53,8 @@ struct RootView: View {
                 Sidebar()
                     .frame(width: WindowMetrics.sidebarWidth)
                     .background(MaterialBackground(material: .sidebar))
-                Rectangle().fill(Theme.line).frame(width: 1)
+                    .overlay(alignment: .trailing) { Divider() }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             }
             VStack(spacing: 0) {
                 if !watcher.isTrusted && !model.showsOnboarding { PermissionBanner() }
@@ -70,10 +73,12 @@ struct RootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .id(model.pane)
                 .transition(.opacity)
-                .animation(.easeOut(duration: 0.16), value: model.pane)
             }
             .background(Theme.bg)
         }
+        .background(Theme.bg)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.pane)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: model.sidebarHidden)
         .font(.system(size: 13))
         .foregroundStyle(Theme.ink)
         .monospacedDigit()
@@ -85,26 +90,84 @@ enum WindowMetrics {
     /// still moves the window when dragged. Pages keep their buttons below
     /// it: a click with the slightest movement would otherwise nudge the window.
     static let pageTopInset: CGFloat = 34
-    static let sidebarWidth: CGFloat = 220
+    static let sidebarWidth: CGFloat = 224
     /// The narrowest a page is allowed to get.
     static let pageMinWidth: CGFloat = 720
 }
 
-/// Standard padding and scrolling for a page.
-struct Page<Content: View>: View {
+/// Keep navigation and search in reach even at the end of a long day.
+struct Page<Header: View, Content: View>: View {
+    /// Reset only the scrollable content when the user changes the results.
+    /// Keeping the header mounted preserves the insertion point while typing.
+    var scrollKey: AnyHashable = ""
+    @ViewBuilder var header: Header
     @ViewBuilder var content: Content
-    private let topInset = WindowMetrics.pageTopInset
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         GeometryReader { geo in
-            // A narrow page gives up some of its margin first.
-            let margin: CGFloat = geo.size.width < 860 ? 24 : 32
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) { content }
-                    .padding(EdgeInsets(top: topInset, leading: margin, bottom: 32, trailing: margin))
+            let margin: CGFloat = geo.size.width < 860 ? 20 : 28
+            VStack(spacing: 0) {
+                header
+                    .padding(.horizontal, margin)
+                    .padding(.top, WindowMetrics.pageTopInset)
+                    .padding(.bottom, 16)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) { content }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding(.horizontal, margin)
+                        .padding(.top, 4)
+                        .padding(.bottom, 32)
+                }
+                .id(scrollKey)
+                .id(model.showsDay ? model.day : nil)
             }
             .environment(\.pageWidth, geo.size.width - margin * 2)
         }
+    }
+}
+
+/// Date controls shared by the three daily views.
+struct DayNavigator: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var picking = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            IconButton(symbol: "chevron.left", label: L("Previous day")) { model.shiftDay(-1) }
+            Button { picking = true } label: {
+                HStack(spacing: 6) {
+                    Text(Fmt.day(model.day)).font(.system(size: 14, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.muted)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .fixedSize()
+            }
+            .buttonStyle(RowFeedback())
+            .help(L("Choose date"))
+            .popover(isPresented: $picking) {
+                DatePicker(L("Choose date"), selection: Binding(
+                    get: { model.day },
+                    set: { date in
+                        model.day = Calendar.current.startOfDay(for: date)
+                        picking = false
+                    }), in: ...Date(), displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .environment(\.locale, L10n.locale)
+                    .padding()
+            }
+            IconButton(symbol: "chevron.right", label: L("Next day")) { model.shiftDay(1) }
+                .disabled(model.isToday).opacity(model.isToday ? 0.35 : 1)
+            Button(L("Today")) { model.goToToday() }
+                .buttonStyle(.trLink)
+                .disabled(model.isToday)
+                .help(L("Go to Today"))
+                .padding(.leading, 5)
+        }
+        .fixedSize()
     }
 }
 
@@ -182,35 +245,36 @@ private struct Sidebar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                BrandMark()
+                BrandMark(size: 30)
                 Text("Trace").font(.system(size: 16, weight: .bold)).tracking(-0.2)
                 Spacer(minLength: 0)
                 SidebarToggle()
             }
             .padding(.leading, 8)
 
-            VStack(spacing: 2) {
+            VStack(spacing: 3) {
                 ForEach(Pane.allCases) { pane in
+                    if pane == .tags { Divider().padding(.horizontal, 10).padding(.vertical, 8) }
                     let isOn = model.pane == pane
                     Button { model.pane = pane } label: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 11) {
                             Image(systemName: pane.icon)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(isOn ? Theme.ink : Theme.muted)
-                                .frame(width: 16)
+                                .symbolVariant(isOn ? .fill : .none)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(Theme.accent)
+                                .frame(width: 20)
                             Text(pane.title)
-                                .fontWeight(isOn ? .semibold : .medium)
-                                .foregroundStyle(isOn ? Theme.ink : Theme.muted)
+                                .font(.system(size: 14, weight: isOn ? .semibold : .regular))
                             Spacer()
                         }
-                        .padding(.horizontal, 8)
-                        .frame(height: 32)
-                        .background(isOn ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                        .background(isOn ? Theme.accent.opacity(0.15) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowFeedback(radius: 10))
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }
@@ -242,31 +306,26 @@ private struct Sidebar: View {
                 .accessibilityLabel(L("Show records from"))
             }
 
-            // The day's tags take the room that is left and show as many as
-            // fit. Without a limit a short window pushed the top of the
-            // sidebar up under the window's buttons.
-            GeometryReader { geo in
-                let fits = max(0, Int((geo.size.height - 20) / 30))
-                if fits > 0, !model.summary.byTag.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
+            ScrollView {
+                if !model.summary.byTag.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(model.isToday ? L("TODAY") : Fmt.day(model.day))
-                            .font(.system(size: 11, weight: .semibold))
-                            .tracking(0.4)
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Theme.muted)
-                            .padding(.horizontal, 8)
-                        ForEach(model.summary.byTag.prefix(min(8, fits))) { total in
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 5)
+                        ForEach(model.summary.byTag) { total in
                             SidebarTagRow(total: total)
                         }
                     }
                 }
             }
-            .frame(maxHeight: .infinity)
-            .clipped()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             VStack(spacing: 8) {
                 SettingsLink {
                     HStack(spacing: 10) {
-                        Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium)).frame(width: 16)
+                        Image(systemName: "gearshape").font(.system(size: 13, weight: .medium)).frame(width: 16)
                         Text(L("Settings")).fontWeight(.medium)
                         Spacer()
                     }
@@ -275,7 +334,7 @@ private struct Sidebar: View {
                     .frame(height: 32)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RowFeedback())
                 if model.running != nil { RunningSessionPill() }
                 RecordingStatus()
             }
@@ -297,7 +356,7 @@ struct SidebarToggle: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowFeedback())
         .help(model.sidebarHidden ? L("Show Sidebar") : L("Hide Sidebar"))
         .accessibilityLabel(model.sidebarHidden ? L("Show Sidebar") : L("Hide Sidebar"))
     }
@@ -313,13 +372,13 @@ private struct SidebarTagRow: View {
         let isOn = model.pane == .timeline && model.tagFilter == total.id
         Button { model.showTag(total.id) } label: {
             HStack(spacing: 10) {
-                Swatch(total.tag)
+                Swatch(total.tag, size: 9, round: true).frame(width: 16)
                 Text(tagName(total.tag)).lineLimit(1).fontWeight(isOn ? .semibold : .regular)
                 Spacer(minLength: 4)
-                Text(Fmt.duration(total.seconds)).foregroundStyle(Theme.muted)
+                Text(Fmt.duration(total.seconds)).font(TypeScale.caption).foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .frame(height: 30)
             .background(isOn || hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .contentShape(Rectangle())
         }

@@ -10,6 +10,8 @@ struct MenuBarView: View {
     @State private var picking: Bool
     @State private var minutes: Int?
     @State private var height: CGFloat = 0
+    @State private var todaySummary = DaySummary()
+    @State private var todayBlocks: [Block] = []
 
     init(startsPicking: Bool = false) {
         _picking = State(initialValue: startsPicking)
@@ -43,31 +45,47 @@ struct MenuBarView: View {
     }
 
     var body: some View {
-        let summary = model.summary
+        let summary = model.isToday ? model.summary : todaySummary
+        let blocks = model.isToday ? model.blocks : todayBlocks
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
-                    Text("Trace").font(.system(size: 13, weight: .semibold))
+                    BrandMark(size: 20)
+                    Text("Trace").font(.system(size: 14, weight: .semibold))
                     Spacer()
                     Circle().fill(state.color).frame(width: 6, height: 6)
                     Text(state.title).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(L("Tracked today")).font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text(Fmt.duration(summary.total)).font(TypeScale.display(30)).tracking(-0.6)
+                    Text(L("Tracked today")).font(TypeScale.caption).foregroundStyle(.secondary)
+                    Text(Fmt.duration(summary.total)).font(TypeScale.display(32)).tracking(-0.6)
                 }
                 if summary.total > 0 {
-                    DayTrace(scale: DayScale(day: model.day, first: summary.first, last: summary.last),
-                             blocks: model.blocks, now: model.isToday ? Date() : nil, height: 18)
+                    DayTrace(scale: DayScale(day: Calendar.current.startOfDay(for: Date()), first: summary.first, last: summary.last),
+                             blocks: blocks, now: Date(), height: 18, onSelect: { block in
+                        if !model.isToday { model.goToToday() }
+                        model.showRecords(block: block.start)
+                        openTrace()
+                    })
                         .padding(.top, 4)
                     VStack(spacing: 5) {
                         ForEach(summary.byTag.prefix(3)) { total in
-                            HStack(spacing: 8) {
-                                Swatch(total.tag, size: 8)
-                                Text(tagName(total.tag))
-                                Spacer()
-                                Text(Fmt.duration(total.seconds)).foregroundStyle(.secondary)
+                            Button {
+                                if !model.isToday { model.goToToday() }
+                                model.openDayTimeline(.byTag)
+                                model.tagFilter = total.id
+                                openTrace()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Swatch(total.tag, size: 8, round: true)
+                                    Text(tagName(total.tag)).lineLimit(1)
+                                    Spacer()
+                                    Text(Fmt.duration(total.seconds)).foregroundStyle(.secondary)
+                                }
+                                .padding(.hv(5, 2))
                             }
+                            .buttonStyle(RowFeedback())
+                            .help(L("Show this tag in the timeline"))
                         }
                     }
                 }
@@ -126,7 +144,7 @@ struct MenuBarView: View {
                     // Unfolds in place: a menu on top of this panel would close
                     // each time the panel redraws, which it does every two seconds.
                     Button { picking.toggle() } label: {
-                        MenuRowLabel(title: L("Start a session…"), showsChevron: true, isOpen: picking)
+                        MenuRowLabel(title: L("Start a session…"), symbol: "timer", showsChevron: true, isOpen: picking)
                     }
                     .buttonStyle(MenuRowStyle())
                     if picking { sessionPicker }
@@ -134,14 +152,11 @@ struct MenuBarView: View {
                 Button {
                     if watcher.isPaused { watcher.isPaused = false } else { watcher.pause(for: 15 * 60) }
                 } label: {
-                    MenuRowLabel(title: watcher.isPaused ? L("Resume") : L("Pause 15 minutes"))
+                    MenuRowLabel(title: watcher.isPaused ? L("Resume") : L("Pause 15 minutes"), symbol: watcher.isPaused ? "play" : "pause")
                 }
                 .buttonStyle(MenuRowStyle())
-                Button {
-                    AppDelegate.shared?.openMain = { openWindow(id: "main") }
-                    AppDelegate.shared?.showMain()
-                } label: {
-                    MenuRowLabel(title: L("Open Trace"))
+                Button(action: openTrace) {
+                    MenuRowLabel(title: L("Open Trace"), symbol: "macwindow")
                 }
                 .buttonStyle(MenuRowStyle())
             }
@@ -149,15 +164,15 @@ struct MenuBarView: View {
 
             separator
             VStack(spacing: 0) {
-                SettingsLink { MenuRowLabel(title: L("Settings…")) }
+                SettingsLink { MenuRowLabel(title: L("Settings…"), symbol: "gearshape") }
                     .buttonStyle(MenuRowStyle())
-                Button { NSApp.terminate(nil) } label: { MenuRowLabel(title: L("Quit Trace")) }
+                Button { NSApp.terminate(nil) } label: { MenuRowLabel(title: L("Quit Trace"), symbol: "power") }
                     .buttonStyle(MenuRowStyle())
             }
             .padding(.top, 4)
             .padding(.bottom, 5)
         }
-        .frame(width: 300)
+        .frame(width: 320)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { geo in
             Color.clear.preference(key: PanelHeightKey.self, value: geo.size.height)
@@ -168,7 +183,24 @@ struct MenuBarView: View {
         .background(MaterialBackground(material: .menu).ignoresSafeArea())
         .font(.system(size: 13))
         .monospacedDigit()
-        .onAppear { model.goToToday(); model.reload() }
+        .task(id: model.day) {
+            // Looking in the menu bar must leave the window's date and selection alone.
+            if model.isToday {
+                model.reload()
+                return
+            }
+            while !Task.isCancelled, let day = Calendar.current.dateInterval(of: .day, for: Date()) {
+                let events = model.events(in: day)
+                todaySummary = Analyzer.summarize(events, in: day, tagger: model.tagger)
+                todayBlocks = Analyzer.blocks(events, in: day, tagger: model.tagger)
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+    }
+
+    private func openTrace() {
+        AppDelegate.shared?.openMain = { openWindow(id: "main") }
+        AppDelegate.shared?.showMain()
     }
 
     /// How long, then which tag: a click on a tag starts the session.
@@ -235,11 +267,13 @@ struct MenuBarView: View {
 /// The contents of a row that looks and behaves like a menu item.
 private struct MenuRowLabel: View {
     let title: String
+    let symbol: String
     var showsChevron = false
     var isOpen = false
 
     var body: some View {
         HStack(spacing: 8) {
+            Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
             Text(title)
             Spacer(minLength: 12)
             if showsChevron {

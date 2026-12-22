@@ -1,114 +1,84 @@
 import SwiftUI
 import TraceCore
 
-/// The day at a glance: how much, on what, what is happening now, and where
-/// the time went. Everything else is a click away.
 struct OverviewView: View {
     @EnvironmentObject private var model: AppModel
-
-    private enum Span: Hashable { case day, week, month }
+    @State private var search = ""
 
     var body: some View {
-        Page {
-            header
-            if model.events.isEmpty {
+        Page(scrollKey: search) {
+            PageHeader(title: L("Overview")) {
+                DayNavigator()
+                Menu {
+                    ForEach(ReportPeriod.allCases) { period in
+                        Button(period.title) { model.showReport(period) }
+                    }
+                } label: {
+                    Label(L("Reports"), systemImage: "chart.bar")
+                }
+                .fixedSize()
+                .menuStyle(.borderlessButton)
+                .foregroundStyle(Theme.accent)
+                .help(L("Reports"))
+                SearchField(text: $search, placeholder: L("Search activity"), width: 158, wantsFocus: $model.wantsSearch)
+            }
+        } content: {
+            if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ActivityShelf(search: search)
+            } else if model.summary.total == 0 {
                 Card {
                     EmptyState(title: L("No activity recorded"),
-                               note: L("Trace records the app, window, file and page you are using. Keep it running and check back in a few minutes."))
-                        .frame(minHeight: 420)
+                               note: model.isToday
+                               ? L("Trace records the app, window, file and page you are using. Keep it running and check back in a few minutes.")
+                               : L("Pick another period with the arrows above."))
+                        .frame(minHeight: 300)
                 }
+                if model.isToday { NowShelf(watcher: model.watcher) }
             } else {
                 DayCard()
-                if model.isToday {
-                    Fold(below: 820, spacing: 32) {
-                        NowShelf(watcher: model.watcher).column(min: 300, max: 400, below: 820)
-                        GoalsCard(showsFocusLink: false, raised: false)
+                DayRibbon()
+                Fold(below: 860, spacing: 20) {
+                    WhereShelf()
+                    VStack(spacing: 20) {
+                        if model.isToday { NowShelf(watcher: model.watcher) }
+                        GoalsCard()
                     }
-                } else if !model.goals.isEmpty {
-                    GoalsCard(showsFocusLink: false, raised: false)
+                    .column(min: 320, max: 380)
                 }
-                WhereShelf()
-                Fold(below: 820, spacing: 32) {
-                    HourlyShelf()
-                    FocusShelf().column(min: 320, max: 440, below: 820)
-                }
+                FocusShelf()
                 ActivityShelf()
             }
         }
     }
-
-    private var header: some View {
-        PageHeader(title: Fmt.day(model.day), pill: model.isToday ? L("Today") : "") {
-            HStack(spacing: 4) {
-                IconButton(symbol: "chevron.left", label: L("Previous day")) { model.shiftDay(-1) }
-                IconButton(symbol: "chevron.right", label: L("Next day")) { model.shiftDay(1) }
-                    .disabled(model.isToday)
-                    .opacity(model.isToday ? 0.4 : 1)
-            }
-        } trailing: {
-            if !model.isToday {
-                Button(L("Back to today")) { model.goToToday() }.buttonStyle(.trLink)
-            }
-            Segmented(options: [(Span.day, L("Day")), (.week, L("Week")), (.month, L("Month"))],
-                      selection: Binding(get: { Span.day }, set: { span in
-                          if span == .week { model.showReport(.week) }
-                          if span == .month { model.showReport(.month) }
-                      }))
-            SearchField(text: $model.query, placeholder: L("Search activity"), width: 150, wantsFocus: $model.wantsSearch)
-        }
-    }
 }
 
-// MARK: The day
-
-/// The total, the day's ribbon and what each tag took.
 private struct DayCard: View {
     @EnvironmentObject private var model: AppModel
-
-    private var delta: (text: String, up: Bool)? {
-        guard model.yesterdayTotal > 0 else { return nil }
-        let diff = model.summary.total - model.yesterdayTotal
-        guard abs(diff) >= 60 else { return nil }
-        return (String(format: diff > 0 ? L("%@ more than the day before") : L("%@ less than the day before"),
-                       Fmt.duration(abs(diff))), diff > 0)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var highlighted: Int64?
 
     var body: some View {
         let summary = model.summary
-        let scale = DayScale(day: model.day, first: summary.first, last: summary.last)
-        let untagged = summary.byTag.first { $0.tag == nil }?.seconds ?? 0
-        Card(padding: EdgeInsets(top: 24, leading: 26, bottom: 22, trailing: 26)) {
-            VStack(alignment: .leading, spacing: 22) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .bottom, spacing: 24) {
-                        total
-                        Spacer(minLength: 0)
-                        aside(alignment: .trailing)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        total
-                        aside(alignment: .leading)
+        Card(padding: .hv(24, 20)) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 24) {
+                    total
+                        .frame(minWidth: 210, maxWidth: 262, alignment: .leading)
+                    HourlyChart(highlightedTag: highlighted)
+                }
+                Hairline()
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 154), spacing: 12)], alignment: .leading, spacing: 6) {
+                    ForEach(summary.byTag) { value in
+                        share(value, of: summary.total)
                     }
                 }
-
-                DayTrace(scale: scale, blocks: model.blocks, now: model.isToday ? Date() : nil, height: 40) { block in
-                    model.showRecords(block: block.start)
-                }
-                BackgroundLanes(scale: scale)
-
-                FlowLayout(spacing: 22) {
-                    ForEach(Array(summary.byTag.prefix(8).enumerated()), id: \.offset) { _, total in
-                        share(total, of: summary.total)
-                    }
-                }
-
-                if untagged >= 15 * 60 {
+                if let untagged = summary.byTag.first(where: { $0.tag == nil }), untagged.seconds >= 900 {
                     HStack(spacing: 8) {
-                        Image(systemName: "tag").foregroundStyle(Theme.muted)
-                        Text(String(format: L("%@ has no tag yet."), Fmt.duration(untagged)))
-                            .foregroundStyle(Theme.muted)
+                        Image(systemName: "tag")
+                        Text(String(format: L("%@ has no tag yet."), Fmt.duration(untagged.seconds)))
                         Button(L("Add a rule")) { model.pane = .rules }.buttonStyle(.trLink)
                     }
+                    .foregroundStyle(Theme.muted)
                     .font(TypeScale.caption)
                 }
             }
@@ -116,53 +86,88 @@ private struct DayCard: View {
     }
 
     private var total: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(model.isToday ? L("Tracked today") : L("Tracked"))
-                .font(TypeScale.caption)
+        let diff = model.summary.total - model.yesterdayTotal
+        return VStack(alignment: .leading, spacing: 9) {
+            Label(model.isToday ? L("Tracked today") : L("Tracked"), systemImage: "clock")
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Theme.muted)
             Text(Fmt.duration(model.summary.total))
-                .font(TypeScale.display())
-                .tracking(-1)
+                .font(TypeScale.display(44))
+                .tracking(-1.2)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func aside(alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 3) {
-            if let delta {
-                Label(delta.text, systemImage: delta.up ? "arrow.up.right" : "arrow.down.right")
+                .minimumScaleFactor(0.58)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.summary.total)
+            if model.yesterdayTotal > 0, abs(diff) >= 60 {
+                Label(String(format: diff > 0 ? L("%@ more than the day before") : L("%@ less than the day before"),
+                             Fmt.duration(abs(diff))), systemImage: diff > 0 ? "arrow.up.right" : "arrow.down.right")
                     .font(.system(size: 13, weight: .medium))
-                    .labelStyle(.titleAndIcon)
             }
             if let first = model.summary.first, let last = model.summary.last {
                 Text(String(format: L("From %@ to %@"), Fmt.time(first), Fmt.time(last)))
-                    .font(TypeScale.caption)
-                    .foregroundStyle(Theme.muted)
+                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
             }
         }
-        .padding(.bottom, 6)
+        .accessibilityElement(children: .combine)
     }
 
     private func share(_ total: TagTotal, of all: TimeInterval) -> some View {
-        Button { model.showTag(total.id) } label: { shareLabel(total, of: all) }
-            .buttonStyle(.plain)
-            .help(L("Show this tag in the timeline"))
-    }
-
-    private func shareLabel(_ total: TagTotal, of all: TimeInterval) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Swatch(total.tag, size: 9, round: true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(tagName(total.tag)).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                Text("\(Fmt.duration(total.seconds)) · \(Int((total.seconds / max(all, 1) * 100).rounded()))%")
-                    .font(TypeScale.caption).monospacedDigit()
-                    .foregroundStyle(Theme.muted)
+        Button { model.showTag(total.id) } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Swatch(total.tag, size: 10, round: true).padding(.top, 3)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tagName(total.tag)).fontWeight(.semibold).lineLimit(1)
+                    Text("\(Fmt.duration(total.seconds)) · \(Int((total.seconds / max(all, 1) * 100).rounded()))%")
+                        .font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.hv(6, 5))
+        }
+        .buttonStyle(RowFeedback())
+        .onHover { inside in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                if inside { highlighted = total.id } else if highlighted == total.id { highlighted = nil }
             }
         }
-        .fixedSize()
-        .accessibilityElement(children: .combine)
+        .help(L("Show this tag in the timeline"))
+    }
+}
+
+private struct DayRibbon: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var hovered: Block?
+
+    var body: some View {
+        let scale = DayScale(day: model.day, first: model.summary.first, last: model.summary.last)
+        Card(padding: .hv(22, 16)) {
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    Text(L("Timeline")).font(TypeScale.heading)
+                    if let hovered {
+                        Swatch(hovered.tag, size: 8, round: true)
+                        Text("\(Fmt.time(hovered.start)) – \(Fmt.time(hovered.end))")
+                        Text(hovered.title).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Button(L("Open timeline")) { model.openDayTimeline(.gantt) }
+                        .buttonStyle(.trLink).fixedSize()
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    if model.background.contains(where: { ($0.layer == Layer.audio.rawValue || $0.layer == Layer.mic.rawValue) && $0.duration >= 20 }) {
+                        Label(L("Tags"), systemImage: "tag")
+                            .font(TypeScale.caption).foregroundStyle(Theme.muted)
+                            .frame(width: 78, height: 26, alignment: .leading)
+                    }
+                    DayTrace(scale: scale, blocks: model.blocks, now: model.isToday ? Date() : nil,
+                             height: 26, onInspect: { hovered = $0 }) { block in
+                        model.showRecords(block: block.start)
+                    }
+                }
+                BackgroundLanes(scale: scale)
+            }
+        }
     }
 }
 
@@ -174,18 +179,27 @@ private struct NowShelf: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var watcher: ActivityWatcher
 
+    @State private var picking = false
+
     var body: some View {
-        Shelf(title: L("Now")) {
-            VStack(alignment: .leading, spacing: 10) {
-                Well(padding: .hv(16, 14)) { current }
-                if model.running != nil {
-                    RunningSessionPill()
-                } else {
-                    Button { model.pane = .focus } label: {
-                        Label(L("Start a session"), systemImage: "timer")
+        Card(padding: .hv(18, 16)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(L("Now")).font(TypeScale.heading)
+                    Spacer()
+                    if model.running == nil {
+                        Button { picking = true } label: {
+                            Label(L("Start a session"), systemImage: "play.fill")
+                        }
+                        .buttonStyle(.trBordered)
+                        .popover(isPresented: $picking) {
+                            SessionCard().environmentObject(model).frame(width: 420)
+                        }
                     }
-                    .buttonStyle(.trBordered)
                 }
+                current
+                    .onChange(of: model.running?.id) { _, id in if id != nil { picking = false } }
+                if model.running != nil { RunningSessionPill() }
                 if let next = nextEvent {
                     HStack(spacing: 8) {
                         Circle().fill(next.color.map(Color.init(rgb:)) ?? Theme.muted).frame(width: 7, height: 7)
@@ -257,73 +271,93 @@ private struct NowShelf: View {
     }
 }
 
-// MARK: Where the time went
-
-/// The apps, documents, sites and projects of the day, the biggest first.
 private struct WhereShelf: View {
     @EnvironmentObject private var model: AppModel
+    @State private var category = Category.apps
+    private enum Category { case apps, documents, projects }
 
     var body: some View {
-        let report = model.report(for: model.dayInterval)
-        let items = (report.files.map { ($0, "doc") } + report.sites.map { ($0, "globe") })
+        let report = model.dayReport
+        let documents = (report.files.map { ($0, "doc") } + report.sites.map { ($0, "globe") })
             .sorted { $0.0.seconds > $1.0.seconds }
-        Shelf(title: L("Where the time went")) {
-            Button(L("Open timeline")) { model.timelineMode = .gantt; model.pane = .timeline }
-                .buttonStyle(.trLink)
-        } content: {
-            Fold(below: 760, spacing: 28) {
-                column(L("Apps")) {
-                    let apps = Array(model.summary.byApp.prefix(5))
-                    ForEach(apps) { app in
-                        row(app.appName, app.seconds, of: apps.first?.seconds ?? 1, color: Palette.color(app.tag)) {
-                            AppIcon(bundleID: app.bundleID, size: 18)
-                        }
-                    }
+        Card(padding: .hv(18, 16)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(L("Where the time went")).font(TypeScale.heading)
+                    Spacer()
+                    Button(L("View all")) {
+                        model.openDayTimeline(category == .projects ? .byProject : .byApp)
+                    }.buttonStyle(.trLink)
                 }
-                if !items.isEmpty {
-                    column(L("Documents and sites")) {
-                        ForEach(Array(items.prefix(5).enumerated()), id: \.offset) { _, item in
-                            row(item.1 == "doc" ? (item.0.label as NSString).lastPathComponent : item.0.label, item.0.seconds, of: items.first?.0.seconds ?? 1, color: Theme.muted.opacity(0.5)) {
-                                Image(systemName: item.1).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                                    .frame(width: 18)
+                Picker(L("Where the time went"), selection: $category) {
+                    Text(L("Apps")).tag(Category.apps)
+                    Text(L("Documents and sites")).tag(Category.documents)
+                    Text(L("Projects")).tag(Category.projects)
+                }
+                .labelsHidden().pickerStyle(.segmented).controlSize(.large)
+                VStack(spacing: 2) {
+                    switch category {
+                    case .apps:
+                        let apps = model.summary.byApp
+                        ForEach(apps.prefix(6)) { app in
+                            row(app.appName, app.seconds, top: apps.first?.seconds, color: Palette.color(app.tag),
+                                filter: .app(app.bundleID, app.appName)) {
+                                AppIcon(bundleID: app.bundleID, size: 28)
+                            }
+                        }
+                    case .documents:
+                        if documents.isEmpty { empty }
+                        ForEach(Array(documents.prefix(6).enumerated()), id: \.offset) { _, item in
+                            let name = item.0.label
+                            let file = item.1 == "doc"
+                            row(file ? (name as NSString).lastPathComponent : name, item.0.seconds,
+                                top: documents.first?.0.seconds, filter: file ? .file(name) : .site(name)) {
+                                Image(systemName: item.1)
+                            }
+                        }
+                    case .projects:
+                        if report.projects.isEmpty { empty }
+                        ForEach(report.projects.prefix(6)) { project in
+                            row(project.label, project.seconds, top: report.projects.first?.seconds,
+                                filter: .project(project.label)) {
+                                Image(systemName: "folder.fill")
                             }
                         }
                     }
                 }
-                if !report.projects.isEmpty {
-                    column(L("Projects")) {
-                        ForEach(Array(report.projects.prefix(5))) { project in
-                            row(project.label, project.seconds, of: report.projects.first?.seconds ?? 1, color: Theme.muted.opacity(0.5)) {
-                                Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                                    .frame(width: 18)
-                            }
-                        }
-                    }
-                }
+                .frame(minHeight: 274, alignment: .top)
             }
         }
     }
 
-    private func column<Rows: View>(_ title: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(TypeScale.caption.weight(.medium)).foregroundStyle(Theme.muted)
-            rows()
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+    private var empty: some View {
+        EmptyState(title: L("No matching records"),
+                   note: category == .projects ? L("No files were open in this period, so there are no projects to show.")
+                                              : L("Pick another period with the arrows above."),
+                   symbol: category == .projects ? "folder" : "doc")
     }
 
-    private func row<Icon: View>(_ label: String, _ seconds: TimeInterval, of top: TimeInterval, color: Color,
+    private func row<Icon: View>(_ label: String, _ seconds: TimeInterval, top: TimeInterval?,
+                                 color: Color = Theme.accent, filter: ActivityFilter,
                                  @ViewBuilder icon: () -> Icon) -> some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                icon()
-                Text(label).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 8)
-                Text(Fmt.duration(seconds)).monospacedDigit().foregroundStyle(Theme.muted)
+        Button { model.showRecords(filter: filter) } label: {
+            HStack(spacing: 12) {
+                icon().font(.system(size: 19)).foregroundStyle(Theme.accent).frame(width: 28)
+                VStack(spacing: 6) {
+                    HStack {
+                        Text(label).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(Fmt.duration(seconds)).foregroundStyle(Theme.muted)
+                    }
+                    Meter(fraction: seconds / max(top ?? 1, 1), color: color, height: 4)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
             }
-            Meter(fraction: seconds / max(top, 1), color: color, height: 4)
+            .frame(height: 44).padding(.horizontal, 6)
         }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(RowFeedback())
+        .help(filter.title)
     }
 }
 
@@ -375,7 +409,7 @@ private struct BackgroundLanes: View {
         HStack(spacing: 10) {
             Label(title, systemImage: symbol)
                 .font(TypeScale.caption).foregroundStyle(Theme.muted)
-                .frame(width: 64, alignment: .leading)
+                .frame(width: 78, alignment: .leading)
             Lane(pieces: pieces, height: 8, radius: 3).accessibilityLabel(label)
         }
     }
@@ -390,60 +424,32 @@ private struct BackgroundLanes: View {
     }
 }
 
-// MARK: By hour
-
-/// One column per hour, filled by tag.
-private struct HourlyShelf: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let scale = DayScale(day: model.day, first: model.summary.first, last: model.summary.last)
-        let hours = Array(scale.hours.lowerBound..<scale.hours.upperBound)
-        let byHour = Dictionary(grouping: model.summary.hourly, by: \.hour)
-        Shelf(title: L("By hour"), note: L("60 minutes per column, stacked by tag")) {
-            HStack(alignment: .bottom, spacing: 0) {
-                ForEach(hours, id: \.self) { hour in
-                    let slices = byHour[hour] ?? []
-                    let spent = slices.reduce(0) { $0 + $1.seconds }
-                    // Two Macs in use at once can add up to more than an hour.
-                    let full = max(3600, spent)
-                    VStack(spacing: 6) {
-                        PillColumn(segments: slices.map { (fraction: $0.seconds / full, color: Palette.color($0.tag)) })
-                        Text(String(format: "%02d", hour)).font(TypeScale.micro).foregroundStyle(Theme.muted)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .help("\(String(format: "%02d:00", hour)) · \(Fmt.duration(spent))")
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(String(format: "%02d:00", hour))
-                    .accessibilityValue(Accessible.breakdown(slices.map { ($0.tag, $0.seconds) }))
-                }
-            }
-            .frame(height: 150)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(L("Tracked time per hour, stacked by tag"))
-        }
-    }
-}
-
 // MARK: Activity log
 
 /// The latest records of the day; search narrows them.
 private struct ActivityShelf: View {
     @EnvironmentObject private var model: AppModel
 
+    var search = ""
+
     var body: some View {
-        let rows = Array(model.events.filter { $0.duration >= 5 && model.passesFilter($0) }.suffix(8).reversed())
-        Shelf(title: L("Activity log")) {
-            Button(L("View all")) { model.showRecords() }.buttonStyle(.trLink)
+        let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searching = !needle.isEmpty
+        let rows = searching ? Array(model.events.filter { $0.matchesSearch(needle) }.reversed())
+                             : Array(model.events.filter { $0.duration >= 5 }.suffix(8).reversed())
+        Shelf(title: searching ? Fmt.records(rows.count) : L("Activity log")) {
+            Button(searching ? L("Open timeline") : L("View all")) { model.showRecords(search: needle) }
+                .buttonStyle(.trLink)
+                .disabled(rows.isEmpty)
         } content: {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 if rows.isEmpty {
                     Text(L("No matching records")).foregroundStyle(Theme.muted).padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, event in
                     if index > 0 { Hairline().padding(.leading, 16) }
-                    Button { model.showRecords(event: event.id) } label: { ActivityRow(event: event) }
+                    Button { model.showRecords(event: event.id, search: needle) } label: { ActivityRow(event: event) }
                         .buttonStyle(.plain)
                 }
             }

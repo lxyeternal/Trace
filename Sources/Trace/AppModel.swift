@@ -64,6 +64,7 @@ final class AppModel: ObservableObject {
     /// Asks the page's search field to take the keyboard; the field clears it.
     @Published var wantsSearch = false
     @Published var timelineMode: TimelineMode = .gantt
+    @Published var activityFilter: ActivityFilter? { didSet { memo.removeAll() } }
     @Published var query = "" { didSet { memo.removeAll() } }
     @Published var tagFilter: Int64? { didSet { memo.removeAll() } }
     /// A stretch of the day picked in the timeline; the outline sums only this.
@@ -567,6 +568,10 @@ final class AppModel: ObservableObject {
         return value
     }
 
+    var dayReport: RangeReport {
+        remembered("dayReport") { Analyzer.report(events, in: dayInterval, tagger: tagger, projects: projects) }
+    }
+
     /// The day's events that pass the search text and tag filter.
     var filteredEvents: [ActivityEvent] {
         remembered("events") { events.filter(passesFilter) }
@@ -641,19 +646,36 @@ final class AppModel: ObservableObject {
         // The main tag, so the result adds up to the tag's total; 0 stands
         // for untagged, as in `TagTotal.id`.
         if let tagFilter, (tagger.primary(for: event)?.id ?? 0) != tagFilter { return false }
-        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !needle.isEmpty else { return true }
-        return [event.appName, event.title, event.path ?? "", event.url ?? ""]
-            .contains { $0.lowercased().contains(needle) }
+        if let activityFilter, !activityFilter.includes(event, projects: projects) { return false }
+        return event.matchesSearch(query.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: Navigation
 
-    func showRecords(block: Date? = nil, event: Int64? = nil) {
-        timelineMode = .records
-        if let block { selectedBlock = block }
-        selectedEventID = event
+    /// A new drill-down should never inherit an unrelated filter or selection.
+    func openDayTimeline(_ mode: TimelineMode, during interval: DateInterval? = nil) {
+        query = ""
+        activityFilter = nil
+        tagFilter = nil
+        selection = interval
+        selectedBlock = nil
+        selectedEventID = nil
+        timelineMode = mode
         pane = .timeline
+    }
+
+    func showRecords(block: Date? = nil, event: Int64? = nil, search: String = "", filter: ActivityFilter? = nil) {
+        openDayTimeline(.records)
+        query = search
+        activityFilter = filter
+        selectedBlock = block
+        if let event {
+            selectedEventID = event
+        } else if let block {
+            selectedEventID = filteredBlocks.first { $0.start == block }?.events.first?.id
+        } else if filter != nil || !search.isEmpty {
+            selectedEventID = filteredEvents.last(where: { $0.duration > 0 })?.id
+        }
     }
 
     /// Opens the timeline narrowed to one tag (0 for untagged); asking for
@@ -663,9 +685,11 @@ final class AppModel: ObservableObject {
             tagFilter = nil
             return
         }
+        if pane != .timeline || activityFilter != nil {
+            openDayTimeline(.byTag)
+        }
         tagFilter = id
         if timelineMode == .gantt { timelineMode = .byTag }
-        pane = .timeline
     }
 
     func showReport(_ period: ReportPeriod) {
@@ -1041,9 +1065,7 @@ final class AppModel: ObservableObject {
         let start = Calendar.current.startOfDay(for: interval.start)
         guard start <= Calendar.current.startOfDay(for: Date()) else { return }
         if day != start { day = start }
-        pane = .timeline
-        timelineMode = .gantt
-        selection = interval
+        openDayTimeline(.gantt, during: interval)
     }
 
     private func watchCalendar() {

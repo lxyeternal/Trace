@@ -7,18 +7,10 @@ struct FocusView: View {
 
     var body: some View {
         Page {
-            PageHeader(title: L("Focus"), subtitle: Fmt.day(model.day), pill: model.isToday ? L("Today") : "") {
-                HStack(spacing: 4) {
-                    IconButton(symbol: "chevron.left", label: L("Previous day")) { model.shiftDay(-1) }
-                    IconButton(symbol: "chevron.right", label: L("Next day")) { model.shiftDay(1) }
-                        .disabled(model.isToday)
-                        .opacity(model.isToday ? 0.4 : 1)
-                }
-            } trailing: {
-                if !model.isToday {
-                    Button(L("Back to today")) { model.goToToday() }.buttonStyle(.trLink)
-                }
+            PageHeader(title: L("Focus")) {
+                DayNavigator()
             }
+        } content: {
             Fold(spacing: 32) {
                 SessionCard().column(min: 360, max: 440)
                 VStack(spacing: 32) {
@@ -32,7 +24,7 @@ struct FocusView: View {
 }
 
 /// Start a session, or watch the one that is running.
-private struct SessionCard: View {
+struct SessionCard: View {
     @EnvironmentObject private var model: AppModel
     @State private var tagID: Int64?
     @State private var minutes: Int?
@@ -82,8 +74,16 @@ private struct SessionCard: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(L("For how long")).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                Segmented(options: lengths.map { ($0, $0.map { Fmt.duration(TimeInterval($0 * 60)) } ?? L("Until I stop")) },
-                          selection: $minutes)
+                let options = lengths.map { ($0, $0.map { Fmt.duration(TimeInterval($0 * 60)) } ?? L("Until I stop")) }
+                ViewThatFits(in: .horizontal) {
+                    Segmented(options: options, selection: $minutes)
+                    Picker(L("For how long"), selection: $minutes) {
+                        ForEach(options.indices, id: \.self) { index in
+                            Text(options[index].1).tag(options[index].0)
+                        }
+                    }
+                    .labelsHidden().pickerStyle(.menu)
+                }
                 Text(minutes == nil ? L("It runs until you press Stop.")
                                     : L("It ends by itself and lets you know."))
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)

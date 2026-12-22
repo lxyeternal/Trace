@@ -23,8 +23,6 @@ extension Goal {
 /// Daily goals as progress rings, with the day's streak.
 struct GoalsCard: View {
     @EnvironmentObject private var model: AppModel
-    /// On the overview: adds a way to the Focus page.
-    var showsFocusLink = false
     /// On a card of its own, or flat on the page.
     var raised = true
     @State private var editing: Tag?
@@ -39,43 +37,41 @@ struct GoalsCard: View {
     }
 
     private var content: some View {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Text(L("Goals")).font(TypeScale.heading)
-                        .help(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
-                    Spacer(minLength: 0)
-                    Button(model.goals.isEmpty ? L("Set a daily goal") : L("Add goal")) { adding = true }
-                        .buttonStyle(TRButtonStyle(kind: raised ? (model.goals.isEmpty ? .prominent : .bordered) : .link,
-                                                   height: raised ? 28 : 20))
-                        .popover(isPresented: $adding) {
-                            GoalEditor(tag: nil) { adding = false }.environmentObject(model)
-                        }
-                    if showsFocusLink {
-                        Button { model.pane = .focus } label: {
-                            Label(L("Start a session"), systemImage: "timer")
-                        }
-                        .buttonStyle(TRButtonStyle(kind: .bordered, height: 28))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(L("Goals")).font(TypeScale.heading)
+                    .help(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
+                Spacer(minLength: 0)
+                Button(model.goals.isEmpty ? L("Set a daily goal") : L("Add goal")) { adding = true }
+                    .buttonStyle(TRButtonStyle(kind: raised ? (model.goals.isEmpty ? .prominent : .bordered) : .link,
+                                               height: raised ? 28 : 20))
+                    .popover(isPresented: $adding) {
+                        GoalEditor(tag: nil) { adding = false }.environmentObject(model)
                     }
-                }
-                if !model.goals.isEmpty {
-                    FlowLayout(spacing: 22) {
-                        ForEach(model.goals) { goal in
-                            if let tag = model.tags.first(where: { $0.id == goal.tagID }) {
-                                Button { editing = tag } label: { GoalRing(goal: goal, tag: tag) }
-                                    .buttonStyle(.plain)
-                                    .popover(isPresented: Binding(get: { editing?.id == tag.id }, set: { if !$0 { editing = nil } })) {
-                                        GoalEditor(tag: tag) { editing = nil }.environmentObject(model)
-                                    }
+            }
+            if !model.goals.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], alignment: .leading, spacing: 6) {
+                    ForEach(model.goals) { goal in
+                        if let tag = model.tags.first(where: { $0.id == goal.tagID }) {
+                            Button { editing = tag } label: {
+                                GoalRing(goal: goal, tag: tag)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.hv(6, 7))
+                            }
+                            .buttonStyle(RowFeedback())
+                            .popover(isPresented: Binding(get: { editing?.id == tag.id }, set: { if !$0 { editing = nil } })) {
+                                GoalEditor(tag: tag) { editing = nil }.environmentObject(model)
                             }
                         }
                     }
-                } else if !raised {
-                    Text(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
-                        .font(TypeScale.caption).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
+            } else {
+                Text(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
+                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -107,12 +103,12 @@ private struct GoalRing: View {
             }
             .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 0) {
-                Text(tag.displayName).fontWeight(.semibold).lineLimit(1).fixedSize()
+                Text(tag.displayName).fontWeight(.semibold).lineLimit(1)
                 Text("\(Fmt.duration(spent)) / \(goal.summary)")
                     .font(.system(size: 12))
                     .foregroundStyle(over ? color : Theme.muted)
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(0.8)
                 if streak >= 2 {
                     Text(String(format: L("%d days in a row"), streak))
                         .font(.system(size: 11, weight: .semibold))

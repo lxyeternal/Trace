@@ -41,7 +41,7 @@ struct ReportsView: View {
     }
 
     var body: some View {
-        Page {
+        Page(scrollKey: range) {
             PageHeader(title: L("Reports"), subtitle: rangeTitle) {
                 HStack(spacing: 4) {
                     IconButton(symbol: "chevron.left", label: L("Previous period")) { shift(-1) }
@@ -55,6 +55,7 @@ struct ReportsView: View {
                     .buttonStyle(.trBordered)
                     .disabled(report.total == 0)
             }
+        } content: {
             if report.total == 0 {
                 Card { EmptyState(title: L("Nothing recorded in this period"),
                                   note: L("Pick another period with the arrows above."), symbol: "chart.bar")
@@ -92,8 +93,8 @@ struct ReportsView: View {
     }
 
     private func shift(_ delta: Int) {
-        guard let next = Calendar.current.date(byAdding: period.component, value: delta, to: model.reportAnchor),
-              delta < 0 || next <= Date() else { return }
+        guard let next = Calendar.current.date(byAdding: period.component, value: delta, to: range.start),
+              next <= Date() else { return }
         model.reportAnchor = next
     }
 
@@ -114,12 +115,14 @@ struct ReportsView: View {
 
 /// One capsule per day (or per month for a year), filled by tag.
 private struct TrendCard: View {
+    @EnvironmentObject private var model: AppModel
     let report: RangeReport
     let period: ReportPeriod
     let previousTotal: TimeInterval
 
     private struct Column: Identifiable {
         let id: Int
+        let date: Date?
         let label: String
         /// The day or month in full, read out by VoiceOver.
         let name: String
@@ -138,7 +141,7 @@ private struct TrendCard: View {
                 for day in days {
                     for t in day.byTag { tags[t.id] = (t.tag, (tags[t.id]?.1 ?? 0) + t.seconds) }
                 }
-                return Column(id: month, label: symbols[month - 1], name: symbols[month - 1],
+                return Column(id: month, date: days.first?.day, label: symbols[month - 1], name: symbols[month - 1],
                               total: days.reduce(0) { $0 + $1.total },
                               byTag: tags.values.map { ($0.0, $0.1) },
                               isNow: days.contains { calendar.isDateInToday($0.day) })
@@ -147,7 +150,7 @@ private struct TrendCard: View {
         return report.days.enumerated().map { index, day in
             let number = calendar.component(.day, from: day.day)
             let label = period == .week ? Fmt.weekday(day.day) : (number == 1 || number % 5 == 0 ? "\(number)" : "")
-            return Column(id: index, label: label, name: Fmt.day(day.day), total: day.total,
+            return Column(id: index, date: day.day, label: label, name: Fmt.day(day.day), total: day.total,
                           byTag: day.byTag.map { ($0.tag, $0.seconds) }, isNow: calendar.isDateInToday(day.day))
         }
     }
@@ -184,25 +187,38 @@ private struct TrendCard: View {
                 }
                 HStack(alignment: .bottom, spacing: 0) {
                     ForEach(columns) { column in
-                        VStack(spacing: 6) {
-                            Text(period == .month || column.total == 0 ? " "
-                                 : (period == .year ? Fmt.hours(column.total) : Fmt.duration(column.total)))
-                                .font(.system(size: 12))
-                                .foregroundStyle(Theme.muted)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                            PillColumn(segments: column.byTag
-                                .sorted { ($0.tag?.sortOrder ?? .max) < ($1.tag?.sortOrder ?? .max) }
-                                .map { (fraction: $0.seconds / ceiling, color: Palette.color($0.tag)) },
-                                width: width, height: 200)
-                            Text(column.label.isEmpty ? " " : column.label)
-                                .font(.system(size: 12, weight: column.isNow ? .bold : .regular))
-                                .foregroundStyle(column.isNow ? Theme.live : Theme.muted)
-                                .lineLimit(1)
-                                .fixedSize()
+                        Button {
+                            guard let date = column.date else { return }
+                            if period == .year {
+                                model.reportAnchor = date
+                                model.reportPeriod = .month
+                            } else {
+                                model.day = date
+                                model.pane = .overview
+                            }
+                        } label: {
+                            VStack(spacing: 6) {
+                                Text(period == .month || column.total == 0 ? " "
+                                     : (period == .year ? Fmt.hours(column.total) : Fmt.duration(column.total)))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Theme.muted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                PillColumn(segments: column.byTag
+                                    .sorted { ($0.tag?.sortOrder ?? .max) < ($1.tag?.sortOrder ?? .max) }
+                                    .map { (fraction: $0.seconds / ceiling, color: Palette.color($0.tag)) },
+                                    width: width, height: 200)
+                                Text(column.label.isEmpty ? " " : column.label)
+                                    .font(.system(size: 12, weight: column.isNow ? .bold : .regular))
+                                    .foregroundStyle(column.isNow ? Theme.live : Theme.muted)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
-                        .help(column.total > 0 ? Fmt.duration(column.total) : "")
+                        .buttonStyle(RowFeedback())
+                        .disabled(column.date == nil || column.total <= 0)
+                        .help("\(column.name) · \(Fmt.duration(column.total))")
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(column.name)
                         .accessibilityValue(Accessible.breakdown(column.byTag))

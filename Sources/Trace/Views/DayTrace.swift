@@ -12,6 +12,7 @@ struct DayTrace: View {
     var showsHours = true
     /// A stretch to single out; the others fade.
     var highlighted: Date?
+    var onInspect: ((Block?) -> Void)?
     var onSelect: ((Block) -> Void)?
 
     @State private var hovered: Date?
@@ -33,7 +34,13 @@ struct DayTrace: View {
                             .offset(x: x)
                             .onHover { inside in
                                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                                    hovered = inside ? block.start : (hovered == block.start ? nil : hovered)
+                                    if inside {
+                                        hovered = block.start
+                                        onInspect?(block)
+                                    } else if hovered == block.start {
+                                        hovered = nil
+                                        onInspect?(nil)
+                                    }
                                 }
                             }
                             .onTapGesture { onSelect?(block) }
@@ -49,11 +56,13 @@ struct DayTrace: View {
                         Capsule().fill(Theme.live)
                             .frame(width: 2, height: height + 10)
                             .offset(x: x - 1, y: -5)
+                            .allowsHitTesting(false)
                             .accessibilityHidden(true)
                         Circle().fill(Theme.live)
                             .frame(width: 8, height: 8)
                             .overlay(Circle().strokeBorder(Theme.panel, lineWidth: 1.5))
                             .offset(x: x - 4, y: -9)
+                            .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                 }

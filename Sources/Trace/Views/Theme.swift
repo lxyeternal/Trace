@@ -14,28 +14,26 @@ enum Theme {
         })
     }
 
-    // The chrome is black, white and greys, so that the colours of the tags
-    // are what the eye finds. Red is kept for "now", as in Calendar.
-    static let bg = dyn(0xF2F2F4, 0x18181A)
-    static let panel = dyn(0xFFFFFF, 0x242427)
+    // Follow the Mac’s accent for actions and selection. Tag colours stay stable.
+    static let bg = dyn(0xF5F5F7, 0x19191C)
+    static let panel = dyn(0xFFFFFF, 0x262629)
     static let side = dyn(0xE9E9EC, 0x202023)
-    static let ink = dyn(0x1D1D1F, 0xF2F2F4)
+    static let ink = Color(nsColor: .labelColor)
     static let muted = dyn(0x5E5E63, 0xA3A3A9)
     /// For marks that are not text: axis ticks, empty cells.
     static let faint = dyn(0x000000, 0xFFFFFF, alpha: (0.16, 0.18))
     static let line = dyn(0x000000, 0xFFFFFF, alpha: (0.08, 0.10))
     static let hover = dyn(0x000000, 0xFFFFFF, alpha: (0.05, 0.08))
-    /// The main action, the selected item and links: ink, not a colour.
-    static let accent = dyn(0x1D1D1F, 0xF2F2F4)
-    static let onAccent = dyn(0xFFFFFF, 0x18181A)
-    static let soft = dyn(0x000000, 0xFFFFFF, alpha: (0.06, 0.10))
+    static let accent = Color.accentColor
+    static let onAccent = Color.white
+    static let soft = accent.opacity(0.11)
     /// The present moment: the line across today, today's date, recording.
     static let live = dyn(0xE5484D, 0xFF6369)
     static let liveSoft = dyn(0xE5484D, 0xFF6369, alpha: (0.12, 0.18))
     /// The colour of the app icon, for the app's own mark.
     static let brand = dyn(0x0A6CE0, 0x3B8CFF)
     static let ok = dyn(0x2DA44E, 0x30D158)
-    static let shadow = dyn(0x000000, 0x000000, alpha: (0.05, 0.30))
+    static let shadow = dyn(0x000000, 0x000000, alpha: (0.035, 0.21))
     /// The quiet fill of a control that is not the main action.
     static let fill = dyn(0x000000, 0xFFFFFF, alpha: (0.05, 0.09))
     /// The edge of a raised surface: barely there in light, a lit rim in dark.
@@ -55,8 +53,8 @@ enum TypeScale {
     static func display(_ size: CGFloat = 46) -> Font { .system(size: size, weight: .semibold, design: .rounded).monospacedDigit() }
     /// A number that stands out, but less.
     static let figure = Font.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit()
-    static let title = Font.system(size: 24, weight: .bold)
-    static let heading = Font.system(size: 15, weight: .semibold)
+    static let title = Font.system(size: 22, weight: .bold)
+    static let heading = Font.system(size: 16, weight: .semibold)
     static let body = Font.system(size: 13)
     static let caption = Font.system(size: 12)
     /// Axis labels and the like.
@@ -121,12 +119,14 @@ struct Card<Content: View>: View {
 extension View {
     /// The look of a raised surface: a close shadow for the edge and a wide,
     /// soft one for the lift.
-    func raised(radius: CGFloat = 16) -> some View {
+    func raised(radius: CGFloat = 19) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return background(Theme.panel, in: shape)
-            .overlay(shape.strokeBorder(Theme.rim))
-            .shadow(color: Theme.shadow, radius: 1, y: 1)
-            .shadow(color: Theme.shadow.opacity(1.3), radius: 18, y: 8)
+        return background {
+            shape.fill(Theme.panel)
+                .shadow(color: Theme.shadow, radius: 1, y: 1)
+                .shadow(color: Theme.shadow, radius: 9, y: 4)
+        }
+        .overlay(shape.strokeBorder(Theme.rim).allowsHitTesting(false))
     }
 }
 
@@ -270,40 +270,20 @@ struct SectionTitle: View {
 
 // MARK: Controls
 
-/// The pill-shaped segmented control used for view and period switches.
+/// Use the system control for keyboard navigation and selection feedback.
 struct Segmented<Value: Hashable>: View {
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
-    @Namespace private var thumb
-
     var body: some View {
-        HStack(spacing: 0) {
+        Picker("", selection: $selection) {
             ForEach(options.indices, id: \.self) { index in
-                let option = options[index]
-                let isOn = option.value == selection
-                Button { selection = option.value } label: {
-                    Text(option.title)
-                        .fontWeight(isOn ? .semibold : .regular)
-                        .foregroundStyle(isOn ? Theme.ink : Theme.muted)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 26)
-                        .background {
-                            if isOn {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.panel)
-                                    .shadow(color: Theme.shadow, radius: 1.5, y: 1)
-                                    .matchedGeometryEffect(id: "thumb", in: thumb)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
+                Text(options[index].title).tag(options[index].value)
             }
         }
-        .padding(2)
-        .background(Theme.hover, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .controlSize(.large)
         .fixedSize()
-        .animation(.snappy(duration: 0.22), value: selection)
     }
 }
 
@@ -320,8 +300,10 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
-                .frame(width: width)
                 .focused($focused)
+                .onExitCommand {
+                    if text.isEmpty { focused = false } else { text = "" }
+                }
                 .onChange(of: wantsFocus?.wrappedValue ?? false, initial: true) { _, wanted in
                     guard wanted else { return }
                     // A field that has only just appeared cannot take focus yet.
@@ -331,15 +313,18 @@ struct SearchField: View {
                     }
                 }
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                Button { text = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.muted)
                     .accessibilityLabel(L("Clear search"))
             }
         }
         .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .frame(width: width + 44, height: 32)
+        .background(Theme.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: focused ? 2 : 0.5)
+            .allowsHitTesting(false))
+        .animation(.easeOut(duration: 0.12), value: focused)
     }
 }
 
@@ -366,17 +351,20 @@ struct TRButtonStyle: ButtonStyle {
         let style: TRButtonStyle
         let configuration: Configuration
         @State private var hovering = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             style.with(hovering: hovering).label(configuration)
                 .brightness(hovering && style.kind != .link ? (style.kind == .prominent ? 0.06 : -0.03) : 0)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: configuration.isPressed)
                 .onHover { hovering = $0 }
                 .animation(.easeOut(duration: 0.12), value: hovering)
         }
     }
 
     fileprivate func label(_ configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = Capsule()
         return configuration.label
             .fontWeight(kind == .bordered ? .medium : .semibold)
             .underline(kind == .link && hovering)
@@ -424,12 +412,36 @@ struct IconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 28, height: 28)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(Theme.fill, in: Circle())
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowFeedback(radius: 14))
         .help(label)
         .accessibilityLabel(label)
+    }
+}
+
+/// Give the whole row a hit target, including the space between its labels.
+struct RowFeedback: ButtonStyle {
+    var radius: CGFloat = 9
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration, radius: radius)
+    }
+
+    private struct Row: View {
+        let configuration: ButtonStyle.Configuration
+        let radius: CGFloat
+        @State private var inside = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .contentShape(Rectangle())
+                .background(configuration.isPressed ? Theme.line : inside && enabled ? Theme.hover : .clear,
+                            in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .animation(.easeOut(duration: 0.1), value: inside)
+                .onHover { inside = $0 }
+        }
     }
 }
 

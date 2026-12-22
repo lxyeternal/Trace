@@ -20,8 +20,11 @@ struct TagsView: View {
         Page {
             PageHeader(title: L("Tags"),
                        hint: L("A record can carry several tags; automatic ones can always be changed")) {
-                Button(L("New tag")) { showsForm = true }.buttonStyle(.trProminent)
+                Button { showsForm = true } label: {
+                    Label(L("New tag"), systemImage: "plus")
+                }.buttonStyle(.trProminent)
             }
+        } content: {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(title: L("Preset tags"),
                              note: L("Matched from the category each app declares to macOS and from well-known sites"))
@@ -43,12 +46,12 @@ struct TagsView: View {
                                 .strokeBorder(Theme.faint, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowFeedback(radius: 16))
                 }
             }
-            if showsForm {
-                NewTagForm { showsForm = false }
-            }
+        }
+        .sheet(isPresented: $showsForm) {
+            NewTagForm { showsForm = false }.environmentObject(model)
         }
         .task(id: model.revision) { stats = load() }
     }
@@ -248,65 +251,65 @@ struct NewTagForm: View {
     }
 
     var body: some View {
-        Card(padding: .hv(20, 18)) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .bottom, spacing: 14) {
-                    labeled(L("Name")) {
-                        TextField(L("e.g. Meetings"), text: $name)
-                            .textFieldStyle(.plain)
-                            .focused($nameFocused)
-                            .padding(.horizontal, 10)
-                            .frame(width: 180, height: 32)
-                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    labeled(L("Colour")) {
-                        HStack(spacing: 6) {
-                            ForEach(Palette.colors.indices, id: \.self) { index in
-                                Button { colorIndex = index } label: {
-                                    Circle().fill(Palette.color(index)).frame(width: 18, height: 18)
-                                        .padding(3)
-                                        .overlay(Circle().strokeBorder(colorIndex == index ? Theme.ink : .clear, lineWidth: 2))
+        VStack(alignment: .leading, spacing: 18) {
+            Label(L("New tag"), systemImage: "tag.fill")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Theme.ink, Palette.color(colorIndex))
+            labeled(L("Name")) {
+                TextField(L("e.g. Meetings"), text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .focused($nameFocused)
+            }
+            labeled(L("Colour")) {
+                HStack(spacing: 10) {
+                    ForEach(Palette.colors.indices, id: \.self) { index in
+                        Button { colorIndex = index } label: {
+                            Circle().fill(Palette.color(index)).frame(width: 23, height: 23)
+                                .overlay {
+                                    if colorIndex == index {
+                                        Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white)
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("\(L("Colour")) \(index + 1)")
-                                .accessibilityAddTraits(colorIndex == index ? .isSelected : [])
-                            }
+                                .padding(3)
+                                .overlay(Circle().strokeBorder(colorIndex == index ? Palette.color(index) : .clear, lineWidth: 1.5))
                         }
-                        .frame(height: 32)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(L("Colour")) \(index + 1)")
+                        .accessibilityAddTraits(colorIndex == index ? .isSelected : [])
                     }
-                    labeled(L("Applied automatically to")) {
-                        Button { picks = true } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "square.grid.2x2").font(.system(size: 11, weight: .semibold))
-                                Text(chosen).fontWeight(.medium)
-                            }
-                            .foregroundStyle(apps.isEmpty && sites.isEmpty ? Theme.accent : Theme.ink)
-                        }
-                        .buttonStyle(TRButtonStyle(kind: .bordered, height: 32))
-                        .popover(isPresented: $picks, arrowEdge: .bottom) {
-                            VStack(alignment: .trailing, spacing: 14) {
-                                SourcePicker(apps: $apps, sites: $sites)
-                                Button(L("Done")) { picks = false }.buttonStyle(.trProminent)
-                            }
-                            .padding(18)
-                            .frame(width: 440)
-                            .font(.system(size: 13))
-                        }
+                }
+            }
+            labeled(L("Applied automatically to")) {
+                Button { picks = true } label: {
+                    Label(chosen, systemImage: "square.grid.2x2")
+                }
+                .buttonStyle(.trBordered)
+                .popover(isPresented: $picks) {
+                    VStack(alignment: .trailing, spacing: 14) {
+                        SourcePicker(apps: $apps, sites: $sites)
+                        Button(L("Done")) { picks = false }.buttonStyle(.trProminent)
                     }
-                    Spacer(minLength: 0)
-                    Button(L("Cancel"), action: done).buttonStyle(TRButtonStyle(kind: .bordered, height: 32))
-                    Button(L("Save")) {
-                        model.addTag(name: name, colorIndex: colorIndex, apps: apps, sites: Set(sites))
-                        done()
-                    }
-                    .buttonStyle(TRButtonStyle(kind: .prominent, height: 32))
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .padding(18)
+                    .frame(width: 440)
                 }
                 Text(L("Pick nothing to use the tag by hand only. Rules on file paths or window titles can be added on the Rules page."))
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
+                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button(L("Cancel"), action: done).keyboardShortcut(.cancelAction)
+                Button(L("Save")) {
+                    model.addTag(name: name, colorIndex: colorIndex, apps: apps, sites: Set(sites))
+                    done()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .padding(24)
+        .frame(width: 432)
         .onAppear { nameFocused = true }
     }
 

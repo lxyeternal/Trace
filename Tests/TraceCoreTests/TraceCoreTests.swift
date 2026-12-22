@@ -651,6 +651,25 @@ final class TraceCoreTests: XCTestCase {
         XCTAssertTrue(try a.goals().isEmpty)
     }
 
+    func testOverviewDrillDownMatchesTheRanking() throws {
+        let projects = ProjectResolver(home: "/Users/me") { _ in false }
+        let file = Sample(bundleID: "editor", appName: "Editor", title: "Main.swift",
+                          path: "/Users/me/Developer/Trace/Main.swift")
+        let other = Sample(bundleID: "editor.beta", appName: "Editor Beta", title: "Main.swift",
+                           path: "/Users/me/Developer/TraceKit/Main.swift")
+        let site = Sample(bundleID: "browser", appName: "Safari", url: "https://www.example.org/docs")
+        let subdomain = Sample(bundleID: "browser", appName: "Safari", url: "https://docs.example.org")
+        let rows = [event(file, 0, 120), event(other, 120, 180), event(site, 180, 360), event(subdomain, 360, 400)]
+        let filters: [ActivityFilter] = [.app("editor", "Editor"), .file(try XCTUnwrap(file.path)), .project("Trace")]
+        for filter in filters {
+            XCTAssertEqual(rows.filter { filter.includes($0, projects: projects) }, [rows[0]])
+        }
+        XCTAssertEqual(rows.filter { ActivityFilter.site("example.org").includes($0, projects: projects) }, [rows[2]])
+        XCTAssertEqual(rows.filter { $0.matchesSearch("tRACE") }, Array(rows.prefix(2)))
+        XCTAssertEqual(rows.filter { $0.matchesSearch("docs") }, Array(rows.suffix(2)))
+        XCTAssertEqual(rows.filter { $0.matchesSearch("") }, rows)
+    }
+
     func testProjectsAreFoundFromMarkersAndFolders() throws {
         let onDisk: Set<String> = ["/Users/me/code/app/Sources/UI", "/Users/me/code/app/.git", "/Users/me/Documents/Thesis/ch"]
         let resolver = ProjectResolver(home: "/Users/me") { onDisk.contains($0) }

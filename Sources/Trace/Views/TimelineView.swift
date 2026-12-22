@@ -20,25 +20,30 @@ struct TimelineView: View {
 
     var body: some View {
         let events = model.filteredEvents
-        Page {
-            PageHeader(title: L("Timeline"), subtitle: subtitle(events.count)) {
-                HStack(spacing: 4) {
-                    IconButton(symbol: "chevron.left", label: L("Previous day")) { model.shiftDay(-1) }
-                    IconButton(symbol: "chevron.right", label: L("Next day")) { model.shiftDay(1) }
-                        .disabled(model.isToday)
-                        .opacity(model.isToday ? 0.4 : 1)
+        Page(scrollKey: model.timelineMode) {
+            VStack(alignment: .leading, spacing: 12) {
+                PageHeader(title: L("Timeline")) {
+                    DayNavigator()
+                    SearchField(text: $model.query, placeholder: L("Search activity"), wantsFocus: $model.wantsSearch)
                 }
-            } trailing: {
-                Segmented(options: TimelineMode.allCases.map { ($0, $0.title) }, selection: $model.timelineMode)
-                SearchField(text: $model.query, placeholder: L("Search titles, paths, URLs"), wantsFocus: $model.wantsSearch)
+                HStack(spacing: 12) {
+                    Segmented(options: TimelineMode.allCases.map { ($0, $0.title) }, selection: $model.timelineMode)
+                    Spacer(minLength: 0)
+                    ViewThatFits(in: .horizontal) {
+                        Text(Fmt.records(events.count)).fixedSize()
+                        Text("\(events.count)").accessibilityLabel(Fmt.records(events.count))
+                    }
+                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
+                }
+                if !model.events.isEmpty { TagFilterBar() }
             }
+        } content: {
             if model.events.isEmpty {
                 Card { EmptyState(title: L("No activity recorded"),
                                   note: L("Trace records the app, window, file and page you are using. Keep it running and check back in a few minutes."))
                     .frame(minHeight: 420)
                 }
             } else {
-                TagFilterBar()
                 if model.timelineMode == .records {
                     RecordsView(events: events)
                 } else if model.timelineMode == .gantt {
@@ -59,12 +64,6 @@ struct TimelineView: View {
         case .byProject: return .byProject
         default: return .byTag
         }
-    }
-
-    private func subtitle(_ count: Int) -> String {
-        let day = Fmt.day(model.day)
-        guard model.timelineMode == .records else { return day }
-        return "\(day) · " + Fmt.records(count)
     }
 }
 
@@ -192,6 +191,7 @@ private struct OutlineRow: View {
     let toggle: () -> Void
     @State private var hovering = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var isMono: Bool { node.kind == .file || node.kind == .web }
 
     var body: some View {
@@ -223,7 +223,7 @@ private struct OutlineRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: isOpen)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isOpen)
     }
 
     @ViewBuilder private var icon: some View {
@@ -252,6 +252,17 @@ private struct DayColumnCard: View {
     @State private var drag: ClosedRange<CGFloat>?
 
     private let hourHeight: CGFloat = 60
+
+    /// A single block already has its own selected outline. Keep an arbitrary
+    /// range visible too, including one opened from an hourly column.
+    private func selectedBand(_ scale: DayScale, height: CGFloat) -> ClosedRange<CGFloat>? {
+        if let drag { return drag }
+        guard let selected = model.selection,
+              !model.blocks.contains(where: { $0.start == selected.start && $0.end == selected.end }) else { return nil }
+        let top = max(0, CGFloat(scale.fraction(selected.start)) * height)
+        let bottom = min(height, CGFloat(scale.fraction(selected.end)) * height)
+        return bottom > top ? top...bottom : nil
+    }
 
     var body: some View {
         let scale = DayScale(day: model.day, first: model.summary.first, last: model.summary.last)
@@ -305,12 +316,12 @@ private struct DayColumnCard: View {
                                 .offset(x: 4 + CGFloat(lanes[index].lane) * width,
                                         y: CGFloat(scale.fraction(block.start)) * height)
                             }
-                            if let drag {
+                            if let band = selectedBand(scale, height: height) {
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Theme.accent.opacity(0.18))
+                                    .fill(Theme.accent.opacity(drag == nil ? 0.09 : 0.18))
                                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.accent))
-                                    .frame(height: drag.upperBound - drag.lowerBound)
-                                    .offset(y: drag.lowerBound)
+                                    .frame(height: band.upperBound - band.lowerBound)
+                                    .offset(y: band.lowerBound)
                                     .allowsHitTesting(false)
                             }
                         }

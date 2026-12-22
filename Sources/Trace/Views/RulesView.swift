@@ -14,11 +14,11 @@ struct RulesView: View {
         Page {
             PageHeader(title: L("Rules"),
                        hint: L("Matching activity is tagged automatically; rules are checked from top to bottom")) {
-                Button(L("New rule")) { showsForm = true }.buttonStyle(.trProminent)
+                Button { showsForm = true } label: {
+                    Label(L("New rule"), systemImage: "plus")
+                }.buttonStyle(.trProminent)
             }
-            if showsForm || model.ruleDraft != nil {
-                NewRuleForm { showsForm = false; model.ruleDraft = nil }
-            }
+        } content: {
             Fold(spacing: 36) {
                 VStack(alignment: .leading, spacing: 28) {
                     ForEach(model.tags.filter { tag in rules.contains { $0.tagID == tag.id } }) { tag in
@@ -32,6 +32,9 @@ struct RulesView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 untagged.column(min: 280, max: 340)
             }
+        }
+        .sheet(isPresented: $showsForm, onDismiss: { model.ruleDraft = nil }) {
+            NewRuleForm { showsForm = false }.environmentObject(model)
         }
         .task(id: model.revision) { load() }
     }
@@ -75,8 +78,11 @@ struct RulesView: View {
                                 Text(Fmt.duration(item.seconds)).font(TypeScale.caption).foregroundStyle(Theme.muted)
                             }
                             Spacer(minLength: 8)
-                            Button(L("Create rule")) { model.ruleDraft = (item.field, item.value) }
-                                .buttonStyle(TRButtonStyle(kind: .bordered, height: 26))
+                            Button(L("Create rule")) {
+                                model.ruleDraft = (item.field, item.value)
+                                showsForm = true
+                            }
+                            .buttonStyle(TRButtonStyle(kind: .bordered, height: 26))
                         }
                         .padding(.vertical, 9)
                     }
@@ -153,7 +159,7 @@ private struct RuleRow: View {
     }
 }
 
-private struct NewRuleForm: View {
+struct NewRuleForm: View {
     @EnvironmentObject private var model: AppModel
     let done: () -> Void
     @State private var field: RuleField = .app
@@ -162,24 +168,26 @@ private struct NewRuleForm: View {
     @State private var tagID: Int64?
 
     var body: some View {
-        Card(padding: .hv(20, 14)) {
-            HStack(spacing: 10) {
-                Text(L("When")).foregroundStyle(Theme.muted)
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L("New rule")).font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("When")).font(TypeScale.caption).foregroundStyle(Theme.muted)
                 RuleFields(field: $field, op: $op, value: $value, onSubmit: save)
-                Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.muted)
-                Picker(L("Tag"), selection: $tagID) {
-                    ForEach(model.tags) { tag in Text(tag.displayName).tag(tag.id) }
-                }
-                .labelsHidden()
-                .fixedSize()
+            }
+            Picker(L("Tag"), selection: $tagID) {
+                ForEach(model.tags) { tag in Text(tag.displayName).tag(tag.id) }
+            }
+            HStack {
+                Spacer()
+                Button(L("Cancel"), action: done).keyboardShortcut(.cancelAction)
                 Button(L("Save"), action: save)
-                    .buttonStyle(TRButtonStyle(kind: .prominent, height: 32))
+                    .keyboardShortcut(.defaultAction)
                     .disabled(value.trimmingCharacters(in: .whitespaces).isEmpty || tagID == nil)
-                Button(L("Cancel"), action: done).buttonStyle(TRButtonStyle(kind: .bordered, height: 32))
             }
         }
+        .padding(24)
+        .frame(width: 560)
         .onAppear(perform: prefill)
-        .onChange(of: model.ruleDraft?.value) { prefill() }
     }
 
     private func prefill() {

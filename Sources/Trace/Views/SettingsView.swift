@@ -9,6 +9,16 @@ struct SettingsView: View {
         case general, recording, privacy, sync, data
         var id: String { rawValue }
 
+        var symbol: String {
+            switch self {
+            case .general: return "gearshape"
+            case .recording: return "waveform"
+            case .privacy: return "hand.raised"
+            case .sync: return "icloud"
+            case .data: return "square.and.arrow.up"
+            }
+        }
+
         var title: String {
             switch self {
             case .general: return L("General")
@@ -29,23 +39,26 @@ struct SettingsView: View {
                 ForEach(Tab.allCases) { item in
                     let isOn = tab == item
                     Button { tab = item } label: {
-                        Text(item.title)
-                            .fontWeight(isOn ? .semibold : .medium)
-                            .foregroundStyle(isOn ? Theme.ink : Theme.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .background(isOn ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .contentShape(Rectangle())
+                        HStack(spacing: 9) {
+                            Image(systemName: item.symbol).foregroundStyle(Theme.accent).frame(width: 18)
+                            Text(item.title)
+                                .fontWeight(isOn ? .semibold : .regular)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.hv(10, 8))
+                        .frame(minHeight: 36)
+                        .background(isOn ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowFeedback())
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
                 Spacer()
             }
             .padding(EdgeInsets(top: 16, leading: 10, bottom: 16, trailing: 10))
-            .frame(width: 180)
-            .background(Theme.side)
+            .frame(width: 206)
+            .background(MaterialBackground(material: .sidebar))
             Rectangle().fill(Theme.line).frame(width: 1)
 
             ScrollView {
@@ -74,10 +87,11 @@ struct SettingsView: View {
                 .padding(EdgeInsets(top: 24, leading: 28, bottom: 24, trailing: 28))
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .id(tab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg)
         }
-        .frame(width: 760, height: 590)
+        .frame(width: 794, height: 590)
         .font(.system(size: 13))
         .foregroundStyle(Theme.ink)
     }

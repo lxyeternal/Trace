@@ -40,6 +40,15 @@ enum Screenshots {
                     block.events.contains { $0.id == event?.id }
                 }?.start, event: event?.id)
             },
+            Shot(name: "filtered") { model in
+                if let app = model.summary.byApp.first {
+                    model.showRecords(filter: .app(app.bundleID, app.appName))
+                }
+            },
+            Shot(name: "hour") { model in
+                let start = model.day.addingTimeInterval(10 * 3600)
+                model.openDayTimeline(.byTag, during: DateInterval(start: start, duration: 3600))
+            },
             Shot(name: "calendar") { model in
                 model.pane = .calendar
                 model.calendarGoToToday()
@@ -98,7 +107,8 @@ enum Screenshots {
             let panels: [(String, AnyView)] = [
                 ("menu", AnyView(MenuBarView())),
                 ("menu-session", AnyView(MenuBarView(startsPicking: true))),
-                ("new-tag", AnyView(NewTagForm().frame(width: 900).padding(20).background(Theme.bg))),
+                ("new-tag", AnyView(NewTagForm().background(Theme.bg))),
+                ("new-rule", AnyView(NewRuleForm(done: {}).background(Theme.bg))),
                 ("settings", AnyView(SettingsView())),
             ] + model.tags.prefix(1).map { ("tag-sources", AnyView(TagSourcesSheet(tag: $0))) }
             for (name, view) in panels {
