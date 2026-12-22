@@ -219,7 +219,7 @@ extension AppModel {
     /// Opens the form for time away, with the likeliest stretch filled in.
     func openLog() {
         let now = min(latest, dayInterval.end)
-        pane = .day
+        if pane != .timeline { pane = .day }
         offlineDraft = awayQuestion ?? selection ?? gaps.last
             ?? DateInterval(start: max(dayInterval.start, now - 3600), end: max(now, dayInterval.start + 60))
     }

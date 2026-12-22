@@ -461,7 +461,7 @@ final class AppModel: ObservableObject {
 
     /// Puts the cursor in the search field, on the page that has one.
     func find() {
-        pane = .day
+        if pane != .timeline { pane = .day }
         wantsSearch = true
     }
 
