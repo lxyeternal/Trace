@@ -2,7 +2,7 @@ import SwiftUI
 import TraceCore
 
 /// Hover to inspect a column without leaving the day. Activating one opens
-/// the same interval in the timeline, including partial records at its edges.
+/// that hour for the rest of the page, including partial records at its edges.
 struct HourlyChart: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -76,7 +76,8 @@ struct HourlyChart: View {
         return Button {
             guard let start = Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: model.day),
                   let end = Calendar.current.date(byAdding: .hour, value: 1, to: start) else { return }
-            model.openDayTimeline(.byTag, during: DateInterval(start: start, end: end))
+            let picked = DateInterval(start: start, end: end)
+            model.selection = model.selection == picked ? nil : picked
         } label: {
             VStack(spacing: 5) {
                 VStack(spacing: 0) {

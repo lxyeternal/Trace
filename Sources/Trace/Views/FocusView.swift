@@ -7,18 +7,65 @@ struct FocusView: View {
 
     var body: some View {
         Page {
-            PageHeader(title: L("Focus")) {
-                DayNavigator()
-            }
+            DayHeader { EmptyView() }
         } content: {
-            Fold(spacing: 32) {
-                SessionCard().column(min: 360, max: 440)
-                VStack(spacing: 32) {
-                    GoalsCard(raised: false)
-                    SessionListCard()
+            Fold {
+                SessionCard().column(width: 380)
+                GoalsCard(fills: true)
+            }
+            // Both cards are as tall as the taller one.
+            .fixedSize(horizontal: false, vertical: true)
+            SessionListCard()
+            FocusCard()
+        }
+    }
+}
+
+/// Picks a tag and a length, and starts.
+struct SessionStarter: View {
+    @EnvironmentObject private var model: AppModel
+    /// Called once the session runs.
+    var started: () -> Void = {}
+    @State private var tagID: Int64?
+    @State private var minutes: Int?
+
+    private let lengths: [Int?] = [nil, 25, 50, 60, 120]
+
+    var body: some View {
+        let tags = model.tags.filter(\.enabled)
+        // Most people come back to the same kind of work.
+        let usual = model.daySessions.last?.tagID ?? tags.first { $0.role == .focus }?.id
+        let chosen = tags.first { $0.id == (tagID ?? usual) } ?? tags.first
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L("Start a session")).font(TypeScale.heading)
+            FlowLayout(spacing: 6) {
+                ForEach(tags) { tag in TagChoice(tag: tag, isOn: tag.id == chosen?.id) { tagID = tag.id } }
+            }
+            FlowLayout(spacing: 6) {
+                ForEach(lengths, id: \.self) { length in
+                    let isOn = length == minutes
+                    Button { minutes = length } label: {
+                        Text(length.map { Fmt.duration(TimeInterval($0 * 60)) } ?? L("Until I stop"))
+                            .fontWeight(isOn ? .semibold : .regular)
+                            .padding(.horizontal, 11).frame(height: 28)
+                            .background(isOn ? Theme.soft : Theme.fill, in: Capsule())
+                            .overlay(Capsule(style: .circular).strokeBorder(isOn ? Theme.accent : .clear, lineWidth: 1.5))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }
-            FocusCard()
+            Button {
+                guard let chosen else { return }
+                model.startSession(chosen, minutes: minutes)
+                started()
+            } label: {
+                Label(String(format: L("Start %@"), chosen?.displayName ?? ""), systemImage: "play.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(TRButtonStyle(kind: .prominent, height: 36))
+            .keyboardShortcut(.defaultAction)
+            .disabled(chosen == nil)
         }
     }
 }
@@ -26,78 +73,13 @@ struct FocusView: View {
 /// Start a session, or watch the one that is running.
 struct SessionCard: View {
     @EnvironmentObject private var model: AppModel
-    @State private var tagID: Int64?
-    @State private var minutes: Int?
-
-    private let lengths: [Int?] = [nil, 25, 50, 60, 120]
 
     var body: some View {
         Card {
             if let session = model.running, let tag = model.tags.first(where: { $0.id == session.tagID }) {
                 running(session, tag)
             } else {
-                start
-            }
-        }
-    }
-
-    private var start: some View {
-        let tags = model.tags.filter(\.enabled)
-        let chosen = tags.first { $0.id == tagID } ?? tags.first
-        return VStack(alignment: .leading, spacing: 14) {
-            SectionTitle(title: L("Start a session"))
-            Text(L("From the moment you start until you stop, everything you do counts as the tag you pick, whatever the rules say. Use it for a game, a study block, or anything the rules cannot guess."))
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Count it as")).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                FlowLayout(spacing: 6) {
-                    ForEach(tags) { tag in
-                        let isOn = tag.id == chosen?.id
-                        Button { tagID = tag.id } label: {
-                            HStack(spacing: 6) {
-                                Swatch(tag, size: 8, round: true)
-                                Text(tag.displayName).fontWeight(isOn ? .semibold : .medium)
-                            }
-                            .padding(.horizontal, 11)
-                            .frame(height: 28)
-                            .background(isOn ? Palette.color(tag).opacity(0.16) : .clear, in: Capsule())
-                            .overlay(Capsule().strokeBorder(isOn ? Palette.color(tag) : Theme.line))
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isOn ? .isSelected : [])
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("For how long")).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                let options = lengths.map { ($0, $0.map { Fmt.duration(TimeInterval($0 * 60)) } ?? L("Until I stop")) }
-                ViewThatFits(in: .horizontal) {
-                    Segmented(options: options, selection: $minutes)
-                    Picker(L("For how long"), selection: $minutes) {
-                        ForEach(options.indices, id: \.self) { index in
-                            Text(options[index].1).tag(options[index].0)
-                        }
-                    }
-                    .labelsHidden().pickerStyle(.menu)
-                }
-                Text(minutes == nil ? L("It runs until you press Stop.")
-                                    : L("It ends by itself and lets you know."))
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
-            }
-            Button {
-                if let chosen { model.startSession(chosen, minutes: minutes) }
-            } label: {
-                Label(String(format: L("Start %@"), chosen?.displayName ?? ""), systemImage: "play.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(TRButtonStyle(kind: .prominent, height: 36))
-            .disabled(chosen == nil || !model.isToday || model.isDemo)
-            if !model.isToday {
-                Text(L("Go back to today to start a session.")).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                SessionStarter()
             }
         }
     }
@@ -129,9 +111,6 @@ struct SessionCard: View {
             }
             .frame(width: 200, height: 200)
             .padding(.vertical, 4)
-            Text(String(format: L("Everything you do now counts as %@."), tag.displayName))
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
             Button { model.stopSession() } label: {
                 Label(L("Stop"), systemImage: "stop.fill").frame(maxWidth: .infinity)
             }
@@ -140,15 +119,15 @@ struct SessionCard: View {
     }
 }
 
-/// The sessions of the day; deleting one gives its records back their tags.
+/// The sessions of the day. Deleting one gives its records back their own
+/// tags, and can be undone.
 private struct SessionListCard: View {
     @EnvironmentObject private var model: AppModel
-    @State private var deleting: FocusSession?
     @State private var adds = false
 
     var body: some View {
         let sessions = model.daySessions
-        Group {
+        Card(padding: EdgeInsets(top: 16, leading: 20, bottom: 12, trailing: 20)) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     SectionTitle(title: model.isToday ? L("Today's sessions") : L("Sessions that day"))
@@ -157,7 +136,6 @@ private struct SessionListCard: View {
                         Label(L("Add a past one"), systemImage: "plus").font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.trLink)
-                    .disabled(model.isDemo)
                     .help(L("Forgot to start a session? Mark the time afterwards."))
                     .popover(isPresented: $adds, arrowEdge: .bottom) {
                         PastSessionForm { adds = false }.environmentObject(model)
@@ -174,14 +152,6 @@ private struct SessionListCard: View {
                     row(session)
                 }
             }
-        }
-        .confirmationDialog(L("Delete this session?"),
-                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            presenting: deleting) { session in
-            Button(L("Delete"), role: .destructive) { model.deleteSession(session) }
-            Button(L("Cancel"), role: .cancel) {}
-        } message: { _ in
-            Text(L("Its records are kept and go back to their own tags."))
         }
     }
 
@@ -205,7 +175,7 @@ private struct SessionListCard: View {
             Spacer(minLength: 8)
             Text(Fmt.duration(session.duration(at: model.clock))).fontWeight(.semibold)
             if session.device.isEmpty {
-                Button { deleting = session } label: {
+                Button { model.deleteSession(session) } label: {
                     Image(systemName: "trash").font(.system(size: 11)).foregroundStyle(Theme.muted)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
@@ -229,41 +199,18 @@ private struct PastSessionForm: View {
     var body: some View {
         let tags = model.tags.filter(\.enabled)
         let chosen = tags.first { $0.id == tagID } ?? tags.first
-        let limit = min(model.dayInterval.end, Date())
+        let limit = min(model.dayInterval.end, model.latest)
         VStack(alignment: .leading, spacing: 14) {
             Text(L("Add a past session")).font(.system(size: 14, weight: .semibold))
-            Text(L("Everything recorded on this Mac between the two times counts as the tag you pick."))
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                DatePicker(L("From"), selection: $from, in: model.dayInterval.start...limit, displayedComponents: .hourAndMinute)
-                DatePicker(L("to"), selection: $to, in: model.dayInterval.start...limit, displayedComponents: .hourAndMinute)
-            }
-            .fixedSize()
+            TimeSpanFields(from: $from, to: $to, day: DateInterval(start: model.dayInterval.start, end: limit))
             FlowLayout(spacing: 6) {
-                ForEach(tags) { tag in
-                    let isOn = tag.id == chosen?.id
-                    Button { tagID = tag.id } label: {
-                        HStack(spacing: 6) {
-                            Swatch(tag, size: 8, round: true)
-                            Text(tag.displayName).fontWeight(isOn ? .semibold : .medium)
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(isOn ? Palette.color(tag).opacity(0.16) : .clear, in: Capsule())
-                        .overlay(Capsule().strokeBorder(isOn ? Palette.color(tag) : Theme.line))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
-                }
+                ForEach(tags) { tag in TagChoice(tag: tag, isOn: tag.id == chosen?.id) { tagID = tag.id } }
             }
             HStack {
                 Spacer()
                 Button(L("Cancel"), action: done).buttonStyle(.trBordered)
                 Button(L("Add")) {
-                    if let chosen { model.tagPeriod(DateInterval(start: from, end: to), as: chosen) }
+                    if let chosen { model.addPastSession(DateInterval(start: from, end: to), as: chosen) }
                     done()
                 }
                 .buttonStyle(.trProminent)
@@ -271,7 +218,7 @@ private struct PastSessionForm: View {
             }
         }
         .padding(18)
-        .frame(width: 380)
+        .frame(width: 400)
         .font(.system(size: 13))
         .onAppear {
             to = limit

@@ -20,34 +20,63 @@ enum Screenshots {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let shots: [Shot] = [
-            Shot(name: "overview") { $0.pane = .overview },
-            Shot(name: "lanes") { model in
-                model.pane = .timeline
-                model.timelineMode = .gantt
+            Shot(name: "day") { $0.openDay() },
+            Shot(name: "stretch") { model in
+                let start = model.day.addingTimeInterval(10 * 3600)
+                model.openDay(during: DateInterval(start: start, duration: 5400))
             },
-            Shot(name: "timeline") { model in
-                model.pane = .timeline
-                model.timelineMode = .byTag
+            Shot(name: "session") { model in
+                model.openDay()
+                if let tag = model.tag(named: "Study") { model.startSession(tag, minutes: 25) }
             },
-            Shot(name: "projects") { model in
-                model.pane = .timeline
-                model.timelineMode = .byProject
-            },
-            Shot(name: "records") { model in
-                // Open the session with the documentation page and select it.
-                let event = model.events.first { $0.title.hasPrefix("AXUIElement") }
-                model.showRecords(block: model.blocks.first { block in
-                    block.events.contains { $0.id == event?.id }
-                }?.start, event: event?.id)
-            },
-            Shot(name: "filtered") { model in
-                if let app = model.summary.byApp.first {
-                    model.showRecords(filter: .app(app.bundleID, app.appName))
+            Shot(name: "undo") { model in
+                if let session = model.running { model.deleteSession(session) }
+                if let first = model.blocks.first, let tag = model.tag(named: "Design") {
+                    model.retag(DateInterval(start: first.start, end: first.end), as: tag)
                 }
             },
-            Shot(name: "hour") { model in
-                let start = model.day.addingTimeInterval(10 * 3600)
-                model.openDayTimeline(.byTag, during: DateInterval(start: start, duration: 3600))
+            Shot(name: "timeline") { model in
+                model.undo()
+                model.openDay()
+                model.timelineLayout = .hours
+                model.pane = .timeline
+            },
+            Shot(name: "timeline-list") { $0.timelineLayout = .list },
+            Shot(name: "timeline-web") { $0.timelineKind = .web },
+            Shot(name: "search") { model in
+                model.timelineKind = .all
+                model.query = "GRDB"
+                model.searchesAllDays = true
+            },
+            Shot(name: "timeline-tag") { model in
+                model.query = ""
+                model.tagFilter = model.tag(named: "Development")?.id
+            },
+            Shot(name: "column") { $0.openDay(.timeline) },
+            Shot(name: "day-tag") { model in
+                model.openDay()
+                model.tagFilter = model.tag(named: "Communication")?.id
+            },
+            Shot(name: "documents") { model in
+                model.openDay()
+                model.grouping = .document
+            },
+            Shot(name: "lanes") { $0.openDay(.lanes) },
+            Shot(name: "projects") { model in
+                model.openDay()
+                model.grouping = .project
+            },
+            Shot(name: "records") { model in
+                // Open the record of the documentation page.
+                model.grouping = .tag
+                if let id = model.events.first(where: { $0.title.hasPrefix("AXUIElement") })?.id { model.showRecord(id) }
+            },
+            Shot(name: "filtered") { model in
+                if let app = model.summary.byApp.first { model.showRecords(filter: .app(app.bundleID, app.appName)) }
+            },
+            Shot(name: "several") { model in
+                model.openDay(.records)
+                model.selectedIDs = Set(model.events.suffix(4).compactMap(\.id))
             },
             Shot(name: "calendar") { model in
                 model.pane = .calendar
@@ -60,13 +89,15 @@ enum Screenshots {
             Shot(name: "focus") { $0.pane = .focus },
             Shot(name: "reports") { $0.showReport(.week) },
             Shot(name: "year") { $0.showReport(.year) },
-            Shot(name: "tags") { $0.pane = .tags },
+            Shot(name: "tags") { $0.showTagPage(nil) },
+            Shot(name: "tag-projects") { $0.tagSection = .projects },
             Shot(name: "rules") { $0.pane = .rules },
-            Shot(name: "overview-dark") { model in
-                model.pane = .overview
+            Shot(name: "untagged") { $0.showUntagged() },
+            Shot(name: "day-dark") { model in
+                model.openDay()
                 NSApp.appearance = NSAppearance(named: .darkAqua)
             },
-            Shot(name: "overview-zh") { model in
+            Shot(name: "day-zh") { model in
                 NSApp.appearance = NSAppearance(named: .aqua)
                 model.language = .zhHans
             },
@@ -106,9 +137,11 @@ enum Screenshots {
             let watcher = model.watcher
             let panels: [(String, AnyView)] = [
                 ("menu", AnyView(MenuBarView())),
-                ("menu-session", AnyView(MenuBarView(startsPicking: true))),
                 ("new-tag", AnyView(NewTagForm().background(Theme.bg))),
-                ("new-rule", AnyView(NewRuleForm(done: {}).background(Theme.bg))),
+                ("new-rule", AnyView(RuleEditor(draft: RuleDraft(tagID: model.tags.first?.id, conditions: [
+                    RuleCondition(field: .app, op: .contains, value: "Xcode")])).background(Theme.bg))),
+                ("log", AnyView(OfflineForm(stretch: model.gaps.last ?? model.dayInterval).background(Theme.bg))),
+                ("start", AnyView(SessionStarter().padding(20).frame(width: 400).background(Theme.bg))),
                 ("settings", AnyView(SettingsView())),
             ] + model.tags.prefix(1).map { ("tag-sources", AnyView(TagSourcesSheet(tag: $0))) }
             for (name, view) in panels {
@@ -128,9 +161,8 @@ enum Screenshots {
     private static func panel(_ view: some View) async -> Data? {
         let host = NSHostingView(rootView: view)
         let size = host.fittingSize
-        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-        effect.material = .menu
-        effect.state = .active
+        // The system's menu material does not show up in a picture of the view.
+        let effect = NSView(frame: NSRect(origin: .zero, size: size))
         host.frame = effect.bounds
         effect.addSubview(host)
         let panel = NSPanel(contentRect: effect.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -141,7 +173,18 @@ enum Screenshots {
         defer { panel.close() }
         guard let rep = effect.bitmapImageRepForCachingDisplay(in: effect.bounds) else { return nil }
         effect.cacheDisplay(in: effect.bounds, to: rep)
-        return rep.representation(using: .png, properties: [:])
+        guard let image = rep.cgImage else { return nil }
+        // The corners of the real panel, on the grey its material has over a light desktop.
+        let size2x = CGSize(width: rep.pixelsWide, height: rep.pixelsHigh), scale = CGFloat(rep.pixelsWide) / size.width
+        guard let ctx = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let rect = CGRect(origin: .zero, size: size2x)
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 10 * scale, cornerHeight: 10 * scale, transform: nil))
+        ctx.clip()
+        ctx.setFillColor(CGColor(gray: 0.94, alpha: 1))
+        ctx.fill(rect)
+        ctx.draw(image, in: rect)
+        return ctx.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
 
     /// The window as a PNG with rounded corners and a soft shadow around it.

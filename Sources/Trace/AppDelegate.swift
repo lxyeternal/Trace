@@ -11,12 +11,24 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static private(set) var shared: AppDelegate?
 
-    /// Opens the main window; set by the interface once it exists.
-    var openMain: (() -> Void)?
+    /// Open the main window and Settings; set by the app's menus.
+    static var openMain: (() -> Void)?
+    static var openSettings: (() -> Void)?
+    /// The icon in the menu bar; set by the model.
+    var menuBar: MenuBarController?
+    /// Handles `trace://` addresses; set by the model. Those that arrive
+    /// before it exists wait.
+    var openURL: ((URL) -> Void)? { didSet { if let openURL { waiting.forEach(openURL); waiting = [] } } }
+    private var waiting: [URL] = []
     private var observers: [NSObjectProtocol] = []
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    override init() {
+        super.init()
+        // Known from the start: the model looks for it before launching is done.
         Self.shared = self
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
             guard let window = note.object as? NSWindow, Self.isAppWindow(window) else { return }
@@ -28,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   NSApp.activationPolicy() != .regular else { return }
             NSApp.setActivationPolicy(.regular)
         })
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { if let openURL { openURL(url) } else { waiting.append(url) } }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -45,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
-            openMain?()
+            Self.openMain?()
         }
         NSApp.activate(ignoringOtherApps: true)
         // A window that is being created needs a moment before it can come forward.
@@ -53,6 +69,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.windows.first(where: { Self.isMain($0) })?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+
+    func showSettings() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        Self.openSettings?()
     }
 
     private func leaveDockIfNoWindows(ignoring closing: NSWindow) {

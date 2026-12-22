@@ -4,7 +4,7 @@ import TraceCore
 extension Pane {
     var title: String {
         switch self {
-        case .overview: return L("Overview")
+        case .day: return L("My Day")
         case .timeline: return L("Timeline")
         case .calendar: return L("Calendar")
         case .focus: return L("Focus")
@@ -16,13 +16,13 @@ extension Pane {
 
     var icon: String {
         switch self {
-        case .overview: return "square.grid.2x2"
-        case .timeline: return "list.bullet.indent"
+        case .day: return "sun.max"
+        case .timeline: return "clock"
         case .calendar: return "calendar"
         case .focus: return "scope"
         case .reports: return "chart.bar"
         case .tags: return "tag"
-        case .rules: return "line.3.horizontal.decrease"
+        case .rules: return "wand.and.stars"
         }
     }
 }
@@ -36,6 +36,7 @@ struct RootView: View {
     var body: some View {
         content
         .ignoresSafeArea()
+        .background(InitialFocus())
         .sheet(isPresented: $model.showsOnboarding) {
             OnboardingView()
                 .environmentObject(model)
@@ -58,11 +59,15 @@ struct RootView: View {
             }
             VStack(spacing: 0) {
                 if !watcher.isTrusted && !model.showsOnboarding { PermissionBanner() }
-                if let notice = model.sessionNotice { SessionNoticeBanner(notice: notice) }
+                if let notice = model.sessionNotice {
+                    SessionNoticeBanner(notice: notice)
+                } else if let away = model.awayQuestion {
+                    AwayBanner(away: away)
+                }
                 Group {
                     switch model.pane {
-                    case .overview: OverviewView()
-                    case .timeline: TimelineView()
+                    case .day: DayView()
+                    case .timeline: TimelinePage()
                     case .calendar: CalendarView()
                     case .focus: FocusView()
                     case .reports: ReportsView()
@@ -75,14 +80,41 @@ struct RootView: View {
                 .transition(.opacity)
             }
             .background(Theme.bg)
+            .overlay(alignment: .bottom) {
+                if let toast = model.toast {
+                    ToastView(toast: toast).id(toast.id).padding(.bottom, 20)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: model.toast?.id)
         }
         .background(Theme.bg)
+        .sheet(item: $model.ruleDraft) { draft in
+            RuleEditor(draft: draft).environmentObject(model)
+        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.pane)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: model.sidebarHidden)
         .font(.system(size: 13))
         .foregroundStyle(Theme.ink)
         .monospacedDigit()
     }
+}
+
+/// Takes the keyboard when the window opens, so that it does not start out in
+/// the search field.
+private struct InitialFocus: NSViewRepresentable {
+    final class Holder: NSView {
+        override var acceptsFirstResponder: Bool { true }
+        override var canBecomeKeyView: Bool { false }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.initialFirstResponder = self
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    func makeNSView(context: Context) -> Holder { Holder() }
+    func updateNSView(_ view: Holder, context: Context) {}
 }
 
 enum WindowMetrics {
@@ -100,6 +132,8 @@ struct Page<Header: View, Content: View>: View {
     /// Reset only the scrollable content when the user changes the results.
     /// Keeping the header mounted preserves the insertion point while typing.
     var scrollKey: AnyHashable = ""
+    /// The content fills the window and scrolls by itself.
+    var fills = false
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
     @EnvironmentObject private var model: AppModel
@@ -112,42 +146,55 @@ struct Page<Header: View, Content: View>: View {
                     .padding(.horizontal, margin)
                     .padding(.top, WindowMetrics.pageTopInset)
                     .padding(.bottom, 16)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) { content }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(.horizontal, margin)
-                        .padding(.top, 4)
-                        .padding(.bottom, 32)
+                if !model.devices.isEmpty, model.showsDay || model.pane == .reports {
+                    DeviceTabs().frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, margin).padding(.bottom, 14)
                 }
-                .id(scrollKey)
-                .id(model.showsDay ? model.day : nil)
+                if fills {
+                    VStack(alignment: .leading, spacing: 14) { content }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.horizontal, margin)
+                        .padding(.bottom, 24)
+                } else {
+                    ScrollView {
+                        // Lazy, so that a page opens before what is further down is made.
+                        LazyVStack(alignment: .leading, spacing: 20) { content }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .padding(.horizontal, margin)
+                            .padding(.top, 4)
+                            .padding(.bottom, 32)
+                    }
+                    .id(scrollKey)
+                    .id(model.showsDay ? model.day : nil)
+                }
             }
             .environment(\.pageWidth, geo.size.width - margin * 2)
         }
     }
 }
 
-/// Date controls shared by the three daily views.
-struct DayNavigator: View {
+/// The top of a page about one day: the way through the days, and the day.
+struct DayHeader<Trailing: View>: View {
     @EnvironmentObject private var model: AppModel
     @State private var picking = false
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 6) {
-            IconButton(symbol: "chevron.left", label: L("Previous day")) { model.shiftDay(-1) }
+        PageHeader(title: "") {
+            PeriodSteps(isCurrent: model.isToday, canGoForward: !model.isToday, backLabel: L("Previous day"),
+                        forwardLabel: L("Next day"), back: { model.shiftDay(-1) }, today: { model.goToToday() },
+                        forward: { model.shiftDay(1) })
             Button { picking = true } label: {
                 HStack(spacing: 6) {
-                    Text(Fmt.day(model.day)).font(.system(size: 14, weight: .semibold))
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.muted)
+                    Text(Fmt.dayTitle(model.day)).font(TypeScale.title).tracking(-0.4).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.muted)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 6)
                 .frame(height: 30)
                 .fixedSize()
             }
             .buttonStyle(RowFeedback())
             .help(L("Choose date"))
-            .popover(isPresented: $picking) {
+            .popover(isPresented: $picking, arrowEdge: .bottom) {
                 DatePicker(L("Choose date"), selection: Binding(
                     get: { model.day },
                     set: { date in
@@ -159,15 +206,9 @@ struct DayNavigator: View {
                     .environment(\.locale, L10n.locale)
                     .padding()
             }
-            IconButton(symbol: "chevron.right", label: L("Next day")) { model.shiftDay(1) }
-                .disabled(model.isToday).opacity(model.isToday ? 0.35 : 1)
-            Button(L("Today")) { model.goToToday() }
-                .buttonStyle(.trLink)
-                .disabled(model.isToday)
-                .help(L("Go to Today"))
-                .padding(.leading, 5)
+        } trailing: {
+            trailing
         }
-        .fixedSize()
     }
 }
 
@@ -187,7 +228,7 @@ extension EnvironmentValues {
 /// Cards side by side, or one above the other on a page narrower than `below`.
 struct Fold<Content: View>: View {
     var below: CGFloat = 860
-    var spacing: CGFloat = 12
+    var spacing: CGFloat = 20
     @ViewBuilder var content: Content
     @Environment(\.pageWidth) private var width
 
@@ -362,15 +403,21 @@ struct SidebarToggle: View {
     }
 }
 
-/// A tag and its time for the day; a click opens the timeline for that tag.
+/// A tag and its time for the day; a click shows the day for that tag alone.
 private struct SidebarTagRow: View {
     @EnvironmentObject private var model: AppModel
     let total: TagTotal
     @State private var hovering = false
 
     var body: some View {
-        let isOn = model.pane == .timeline && model.tagFilter == total.id
-        Button { model.showTag(total.id) } label: {
+        let isOn = (model.pane == .day || model.pane == .timeline) && model.tagFilter == total.id
+        Button {
+            if isOn { model.tagFilter = nil } else {
+                // The Timeline page answers the same question; stay there.
+                if model.pane != .timeline { model.openDay() }
+                model.tagFilter = total.id
+            }
+        } label: {
             HStack(spacing: 10) {
                 Swatch(total.tag, size: 9, round: true).frame(width: 16)
                 Text(tagName(total.tag)).lineLimit(1).fontWeight(isOn ? .semibold : .regular)
@@ -384,7 +431,7 @@ private struct SidebarTagRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(L("Show this tag in the timeline"))
+        .help(isOn ? L("Show all tags again") : L("Show only this tag"))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
@@ -513,5 +560,59 @@ struct RunningSessionPill: View {
             .onTapGesture { model.pane = .focus }
             .help(L("Everything you do now counts towards this tag"))
         }
+    }
+}
+
+/// Asks what the user did while they were gone. Can be answered, put off or
+/// ignored; nothing else waits for it.
+struct AwayBanner: View {
+    @EnvironmentObject private var model: AppModel
+    let away: DateInterval
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "figure.walk.circle").font(.system(size: 20)).foregroundStyle(Theme.accent).frame(width: 24)
+            Text(String(format: L("What did you do from %1$@ to %2$@?"), Fmt.time(away.start), Fmt.time(away.end))).fontWeight(.semibold)
+            .layoutPriority(1)
+            Spacer(minLength: 12)
+            // The usual answers take one click, and can be undone.
+            ForEach(OfflineForm.ideas.prefix(3), id: \.self) { idea in
+                Button(idea) { model.logOffline(away, title: idea, tag: nil) }.buttonStyle(.trBordered)
+            }
+            Button(L("Other…")) { model.openLog() }.buttonStyle(.trBordered)
+            IconButton(symbol: "xmark", label: L("Dismiss")) { model.awayQuestion = nil }
+        }
+        .padding(14)
+        .background(Theme.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(EdgeInsets(top: WindowMetrics.pageTopInset, leading: 28, bottom: 0, trailing: 28))
+        .transition(.opacity)
+    }
+}
+
+/// A note at the foot of the window that goes away by itself.
+struct ToastView: View {
+    @EnvironmentObject private var model: AppModel
+    let toast: Toast
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(toast.text).lineLimit(2)
+            if let action = toast.action {
+                Button(action) {
+                    model.toast = nil
+                    toast.perform()
+                }
+                .buttonStyle(.plain)
+                .fontWeight(.semibold)
+                .foregroundStyle(Theme.accent)
+            }
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: 40)
+        .background(Theme.panel, in: Capsule())
+        .overlay(Capsule(style: .circular).strokeBorder(Theme.line))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
+        .padding(.horizontal, 28)
+        .onAppear { AccessibilityNotification.Announcement(toast.text).post() }
     }
 }

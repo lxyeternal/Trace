@@ -29,16 +29,6 @@ struct TraceApp: App {
             }
         }
 
-        MenuBarExtra {
-            MenuBarView()
-                .environmentObject(model)
-                .environmentObject(model.watcher)
-                .id(model.language)
-        } label: {
-            MenuBarLabel()
-        }
-        .menuBarExtraStyle(.window)
-
         Settings {
             SettingsView()
                 .environmentObject(model)
@@ -53,6 +43,30 @@ struct TraceApp: App {
 private struct TraceCommands: Commands {
     @ObservedObject var model: AppModel
     @ObservedObject var watcher: ActivityWatcher
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    /// The menus are there whether or not a window is, so this is where the
+    /// app learns how to open its windows.
+    private func teach() {
+        AppDelegate.openMain = { openWindow(id: "main") }
+        AppDelegate.openSettings = { openSettings() }
+    }
+
+    /// While text is being typed, undo is about the text.
+    private var textUndo: UndoManager? {
+        guard let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.isEditable else { return nil }
+        guard let manager = text.undoManager, manager.canUndo || manager.canRedo else { return nil }
+        return manager
+    }
+
+    private func undo() {
+        if let textUndo { if textUndo.canUndo { textUndo.undo() } } else { model.undo() }
+    }
+
+    private func redo() {
+        if let textUndo { if textUndo.canRedo { textUndo.redo() } } else { model.redo() }
+    }
 
     /// Commands about a page need the window that shows it.
     private func show(_ pane: Pane) {
@@ -61,6 +75,13 @@ private struct TraceCommands: Commands {
     }
 
     var body: some Commands {
+        let _ = teach()
+        CommandGroup(replacing: .undoRedo) {
+            Button(model.undoStack.last.map { String(format: L("Undo %@"), $0.name) } ?? L("Undo")) { undo() }
+                .keyboardShortcut("z")
+            Button(model.redoStack.last.map { String(format: L("Redo %@"), $0.name) } ?? L("Redo")) { redo() }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
         CommandGroup(after: .textEditing) {
             Button(L("Find")) {
                 AppDelegate.shared?.showMain()
@@ -97,34 +118,47 @@ private struct TraceCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .control])
             Divider()
         }
+        CommandMenu(L("Records")) {
+            ForEach(DayMode.allCases) { mode in
+                Button(mode.title) { show(.day); model.dayMode = mode }
+            }
+            Divider()
+            Button(L("Log time away…")) {
+                AppDelegate.shared?.showMain()
+                model.openLog()
+            }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            Button(L("New rule…")) {
+                AppDelegate.shared?.showMain()
+                model.ruleDraft = RuleDraft()
+            }
+            Divider()
+            let picked = model.selectedEvents
+            Menu(L("Change tag")) {
+                ForEach(model.tags.filter(\.enabled)) { tag in
+                    Button(tag.displayName) {
+                        if picked.isEmpty, let stretch = model.selection { model.retag(stretch, as: tag) } else { model.retag(picked, as: tag) }
+                    }
+                }
+            }
+            .disabled(picked.isEmpty && model.selection == nil)
+            Button(L("Merge into one")) { model.merge(picked) }.disabled(!model.canMerge(picked))
+            Button(L("Delete selected records")) { model.delete(picked) }.disabled(picked.isEmpty)
+            Divider()
+            Button(L("Back up…")) { model.saveBackup() }
+            Button(L("Restore…")) { model.restoreBackup() }.disabled(model.isDemo)
+        }
         CommandMenu(L("Sessions")) {
             Menu(L("Start Session")) {
                 ForEach(model.tags.filter(\.enabled)) { tag in
                     Button(tag.displayName) { model.startSession(tag, minutes: nil) }
                 }
             }
-            .disabled(model.isDemo)
             Button(L("Stop Session")) { model.stopSession() }
                 .disabled(model.running == nil)
             Divider()
             Button(watcher.isPaused ? L("Resume Recording") : L("Pause Recording")) { watcher.isPaused.toggle() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
         }
-    }
-}
-
-/// The menu bar icon. It is always there, so it is also where the app
-/// learns how to open its main window when the Dock icon is clicked.
-private struct MenuBarLabel: View {
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Image(systemName: "waveform.path.ecg")
-            .onAppear { AppDelegate.shared?.openMain = { openWindow(id: "main") } }
-            .task {
-                // The delegate may finish launching after this view appears.
-                try? await Task.sleep(for: .seconds(0.5))
-                AppDelegate.shared?.openMain = { openWindow(id: "main") }
-            }
     }
 }

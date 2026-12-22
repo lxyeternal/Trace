@@ -1,234 +1,378 @@
 import SwiftUI
 import TraceCore
 
-/// Time and distinct apps per tag over the current week.
-struct TagWeekStats {
-    var seconds: [Int64: TimeInterval] = [:]
-    var apps: [Int64: Set<String>] = [:]
-}
-
+/// Tags with the rules that apply them, and projects.
 struct TagsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var stats = TagWeekStats()
     @State private var showsForm = false
 
-    private let columns = [GridItem(.adaptive(minimum: 250), spacing: 16, alignment: .top)]
-
     var body: some View {
-        let presets = model.tags.filter(\.isPreset)
-        let customs = model.tags.filter { !$0.isPreset }
-        Page {
-            PageHeader(title: L("Tags"),
-                       hint: L("A record can carry several tags; automatic ones can always be changed")) {
-                Button { showsForm = true } label: {
-                    Label(L("New tag"), systemImage: "plus")
-                }.buttonStyle(.trProminent)
+        Page(scrollKey: model.tagSection) {
+            PageHeader(title: L("Tags")) {
+                Segmented(options: [(TagSection.tags, L("Tags")), (.projects, L("Projects"))], selection: $model.tagSection)
+                Button { showsForm = true } label: { Label(L("New tag"), systemImage: "plus") }.buttonStyle(.trProminent)
             }
         } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(title: L("Preset tags"),
-                             note: L("Matched from the category each app declares to macOS and from well-known sites"))
-                LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(presets) { tag in TagCard(tag: tag, stats: stats) }
+            switch model.tagSection {
+            case .tags:
+                let open = model.tags.first { $0.id == model.openTag } ?? model.tags.first
+                Fold {
+                    TagList(stats: stats, open: open).column(width: 300)
+                    if let open { TagDetail(tag: open, stats: stats).id(open.id) }
                 }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(title: L("Custom tags"),
-                             note: L("Name it, pick a colour, apply it by hand or add a rule to apply it automatically"))
-                LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(customs) { tag in TagCard(tag: tag, stats: stats) }
-                    Button { showsForm = true } label: {
-                        Text(L("New tag"))
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Theme.accent)
-                            .frame(maxWidth: .infinity, minHeight: 150)
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(Theme.faint, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowFeedback(radius: 16))
-                }
+            case .projects:
+                ProjectsSection()
             }
         }
-        .sheet(isPresented: $showsForm) {
-            NewTagForm { showsForm = false }.environmentObject(model)
+        .sheet(isPresented: $showsForm) { NewTagForm { showsForm = false }.environmentObject(model) }
+        .task(id: model.revision) {
+            let loaded = await TagWeekStats.load(model)
+            if !Task.isCancelled { stats = loaded }
         }
-        .task(id: model.revision) { stats = load() }
-    }
-
-    private func load() -> TagWeekStats {
-        var stats = TagWeekStats()
-        let week = model.weekInterval
-        for event in model.events(in: week) {
-            let seconds = Analyzer.clipped(event, to: week)
-            for tag in model.tagger.tags(for: event) {
-                guard let id = tag.id else { continue }
-                stats.seconds[id, default: 0] += seconds
-                stats.apps[id, default: []].insert(event.bundleID)
-            }
-        }
-        return stats
     }
 }
 
-private struct TagCard: View {
+/// What the week says about tags and their rules.
+struct TagWeekStats {
+    var seconds: [Int64: TimeInterval] = [:]
+    /// Time per tag for each day of the week.
+    var days: [Int64: [Date: TimeInterval]] = [:]
+    /// How many records each rule matched.
+    var hits: [Int64: Int] = [:]
+    var loose: [LooseItem] = []
+    var suggestions: [Analyzer.RuleSuggestion] = []
+    var looseTotal: TimeInterval { loose.reduce(0) { $0 + $1.seconds } }
+
+    /// Reads a month of records, so it is done away from the main thread.
+    @MainActor static func load(_ model: AppModel) async -> TagWeekStats {
+        let week = model.weekInterval, month = model.recentInterval
+        let tagger = model.tagger, rules = model.rules, read = model.reader
+        return await Task.detached(priority: .userInitiated) {
+            var stats = TagWeekStats()
+            let calendar = Calendar.current
+            let events = read(week)
+            for event in events {
+                guard let id = tagger.primary(for: event)?.id else { continue }
+                let seconds = Analyzer.clipped(event, to: week)
+                stats.seconds[id, default: 0] += seconds
+                stats.days[id, default: [:]][calendar.startOfDay(for: max(event.start, week.start)), default: 0] += seconds
+            }
+            // The same app, page and title come back all the time; try each once.
+            let kinds = Dictionary(events.map { (Kind($0), (event: $0, count: 1)) }) { ($0.event, $0.count + $1.count) }.values
+            for rule in rules {
+                guard let id = rule.id else { continue }
+                stats.hits[id] = kinds.reduce(0) { $0 + (rule.matches($1.event) ? $1.count : 0) }
+            }
+            stats.loose = Analyzer.untagged(events, in: week, tagger: tagger)
+            stats.suggestions = Analyzer.suggestions(read(month), tagger: tagger)
+            return stats
+        }.value
+    }
+
+    /// Everything a rule looks at.
+    private struct Kind: Hashable {
+        let bundleID: String, appName: String, title: String
+        let category: String?, path: String?, url: String?
+        init(_ event: ActivityEvent) {
+            (bundleID, appName, title) = (event.bundleID, event.appName, event.title)
+            (category, path, url) = (event.category, event.path, event.url)
+        }
+    }
+}
+
+// MARK: List
+
+private struct TagList: View {
+    @EnvironmentObject private var model: AppModel
+    let stats: TagWeekStats
+    let open: Tag?
+
+    var body: some View {
+        Card(padding: EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 8)) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(model.tags) { tag in row(tag) }
+            }
+        }
+    }
+
+    private func row(_ tag: Tag) -> some View {
+        let isOn = tag.id == open?.id
+        return Button { model.openTag = tag.id } label: {
+            HStack(spacing: 10) {
+                Swatch(tag, size: 11, round: true)
+                Text(tag.displayName).fontWeight(isOn ? .semibold : .medium).lineLimit(1)
+                Spacer(minLength: 8)
+                let seconds = stats.seconds[tag.id ?? 0] ?? 0
+                Text(tag.enabled ? (seconds > 0 ? Fmt.duration(seconds) : "–") : L("Off"))
+                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(isOn ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .opacity(tag.enabled ? 1 : 0.6)
+        }
+        .buttonStyle(RowFeedback(radius: 9))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .contextMenu {
+            Button(L("Move up")) { model.moveTag(tag, by: -1) }.disabled(tag.id == model.tags.first?.id)
+            Button(L("Move down")) { model.moveTag(tag, by: 1) }.disabled(tag.id == model.tags.last?.id)
+        }
+    }
+}
+
+// MARK: Detail
+
+private struct TagDetail: View {
     @EnvironmentObject private var model: AppModel
     let tag: Tag
     let stats: TagWeekStats
-
     @State private var editsGoal = false
     @State private var editsSources = false
+    @State private var picksColor = false
     @State private var renames = false
-    @State private var deletes = false
+    @State private var showsAll = false
 
     private var rules: [Rule] { model.rules.filter { $0.tagID == tag.id } }
     private var goal: Goal? { model.goals.first { $0.tagID == tag.id } }
 
-    private func chip(_ text: String, symbol: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
-            Text(text).font(.system(size: 11, weight: .medium)).lineLimit(1)
-        }
-        .foregroundStyle(Theme.muted)
-        .padding(.horizontal, 7)
-        .frame(height: 20)
-        .background(Theme.fill, in: Capsule())
-        .contentShape(Capsule())
-    }
-
     var body: some View {
-        let id = tag.id ?? 0
-        Card(padding: .hv(18, 16)) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Swatch(tag, size: 12, round: true)
-                    Button { renames = true } label: {
-                        Text(tag.displayName).font(.system(size: 15, weight: .bold)).lineLimit(1)
-                    }
-                    .buttonStyle(.plain)
-                    .help(L("Rename…"))
-                    .accessibilityLabel(String(format: L("Rename %@"), tag.displayName))
-                    Spacer()
-                    if tag.isPreset {
-                        Toggle(tag.displayName, isOn: Binding(get: { tag.enabled }, set: { model.setTag(tag, enabled: $0) }))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .labelsHidden()
-                    }
-                    Menu {
-                        Button(L("Rename…")) { renames = true }
-                        Button(L("Apps and sites…")) { editsSources = true }
-                        Button(L("Edit rules")) { model.pane = .rules }
-                        if !tag.isPreset {
-                            Divider()
-                            Button(L("Delete tag"), role: .destructive) { deletes = true }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Theme.muted)
-                            .frame(width: 28, height: 28)
-                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .accessibilityLabel(String(format: L("Edit tag %@"), tag.displayName))
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(Fmt.duration(stats.seconds[id] ?? 0)).font(TypeScale.figure)
-                    Text(L("This week")).font(TypeScale.caption).foregroundStyle(Theme.muted)
-                }
-                .accessibilityElement(children: .combine)
-                Text(ruleSummary)
-                    .font(TypeScale.caption)
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(2)
-                    .lineSpacing(2)
-                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading)
-                    .help(ruleSummary)
-                HStack(spacing: 6) {
-                    Menu {
-                        ForEach(TagRole.allCases, id: \.self) { role in
-                            Button(role.title) { model.setRole(role, for: tag) }
-                        }
-                    } label: {
-                        chip(tag.role.title, symbol: tag.role == .focus ? "scope" : (tag.role == .distraction ? "moon.zzz" : "circle.dashed"))
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help(L("How this tag counts when judging focus"))
-                    Button { editsGoal = true } label: {
-                        chip(goal?.summary ?? L("Set goal"), symbol: "target")
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $editsGoal) {
-                        GoalEditor(tag: tag) { editsGoal = false }.environmentObject(model)
-                    }
-                    Spacer(minLength: 4)
-                    Text(footnote).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                }
-            }
-            .opacity(tag.enabled ? 1 : 0.5)
+        VStack(spacing: 20) {
+            Card { about }
+            Card(padding: EdgeInsets(top: 18, leading: 20, bottom: 12, trailing: 12)) { ruleList }
         }
         .sheet(isPresented: $editsSources) { TagSourcesSheet(tag: tag).environmentObject(model) }
         .sheet(isPresented: $renames) { TagNameEditor(tag: tag).environmentObject(model) }
-        .confirmationDialog(String(format: L("Delete the tag %@?"), tag.displayName), isPresented: $deletes) {
-            Button(L("Delete"), role: .destructive) { model.deleteTag(tag) }
-            Button(L("Cancel"), role: .cancel) {}
-        } message: {
-            Text(L("Its rules, goal and sessions go with it. Records are kept."))
+    }
+
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
+                Button { picksColor = true } label: {
+                    Circle().fill(Palette.color(tag)).frame(width: 26, height: 26).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(L("Change colour"))
+                .accessibilityLabel(L("Change colour"))
+                .popover(isPresented: $picksColor, arrowEdge: .bottom) { colors }
+                Text(tag.displayName).font(.system(size: 20, weight: .bold)).lineLimit(1)
+                IconButton(symbol: "pencil", label: L("Rename…")) { renames = true }
+                Spacer(minLength: 8)
+                Toggle(L("Use this tag"), isOn: Binding(get: { tag.enabled }, set: { model.setTag(tag, enabled: $0) }))
+                    .toggleStyle(.switch).controlSize(.small)
+                Menu {
+                    Button(L("Move up")) { model.moveTag(tag, by: -1) }.disabled(tag.id == model.tags.first?.id)
+                    Button(L("Move down")) { model.moveTag(tag, by: 1) }.disabled(tag.id == model.tags.last?.id)
+                    if !tag.isPreset {
+                        Divider()
+                        Button(L("Delete tag"), role: .destructive) { model.deleteTag(tag) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.muted)
+                        .frame(width: 28, height: 28).background(Theme.fill, in: Circle()).contentShape(Circle())
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel(L("More"))
+            }
+            HStack(alignment: .bottom, spacing: 24) {
+                Stat(title: L("This week"), value: Fmt.duration(stats.seconds[tag.id ?? 0] ?? 0), detail: "").fixedSize()
+                week
+            }
+            Hairline()
+            VStack(alignment: .leading, spacing: 12) {
+                row(L("Counts as")) {
+                    Segmented(options: TagRole.allCases.map { ($0, $0.title) },
+                              selection: Binding(get: { tag.role }, set: { model.setRole($0, for: tag) }))
+                        .controlSize(.regular)
+                        .help(L("How this tag counts when judging focus"))
+                }
+                row(L("Goal")) {
+                    Button { editsGoal = true } label: { Label(goal?.summary ?? L("Set goal"), systemImage: "target") }
+                        .buttonStyle(TRButtonStyle(kind: .bordered, height: 28))
+                        .popover(isPresented: $editsGoal) { GoalEditor(tag: tag) { editsGoal = false }.environmentObject(model) }
+                }
+            }
         }
     }
 
-    private var footnote: String {
-        if tag.isPreset {
-            return String(format: L("Matched %d apps"), stats.apps[tag.id ?? 0]?.count ?? 0)
+    private func row<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 12) {
+            Text(title).foregroundStyle(Theme.muted).frame(width: 72, alignment: .leading)
+            content()
         }
-        return rules.isEmpty ? L("Manual only") : String(format: L("Automatic · %d rules"), rules.count)
     }
 
-    private var ruleSummary: String {
-        if rules.isEmpty { return L("No rules") }
-        if !tag.isPreset, rules.count == 1, let rule = rules.first, rule.field != .app {
-            return "\(rule.field.displayName) \(rule.op.displayName) \(rule.value)"
+    private var colors: some View {
+        ColorDots(selected: tag.colorIndex) { model.setColor($0, for: tag); picksColor = false }.padding(14)
+    }
+
+    /// The days of the week, one bar each.
+    private var week: some View {
+        let start = model.weekInterval.start, calendar = Calendar.current
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let values = stats.days[tag.id ?? 0] ?? [:]
+        let peak = max(values.values.max() ?? 0, 1)
+        return HStack(alignment: .bottom, spacing: 6) {
+            ForEach(days, id: \.self) { day in
+                let seconds = values[day] ?? 0
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(seconds > 0 ? Palette.color(tag) : Theme.fill)
+                        .frame(width: 22, height: max(3, 40 * seconds / peak))
+                    Text(Fmt.weekday(day)).font(TypeScale.micro).foregroundStyle(Theme.muted)
+                }
+                .help("\(Fmt.day(day)) · \(Fmt.duration(seconds))")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Fmt.day(day))
+                .accessibilityValue(Fmt.duration(seconds))
+            }
         }
-        return rules.prefix(5).map(\.shortValue).joined(separator: L(", "))
+        .frame(height: 60, alignment: .bottom)
+    }
+
+    private var ruleList: some View {
+        let all = rules
+        let used = all.filter { (stats.hits[$0.id ?? 0] ?? 0) > 0 }
+        // Presets bring dozens of rules; the ones that did something matter.
+        let folds = all.count > 8 && used.count < all.count
+        let shown = folds && !showsAll ? used : all
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L("Applied automatically to")).font(TypeScale.heading)
+                Spacer(minLength: 8)
+                Button(L("Apps and sites…")) { editsSources = true }.buttonStyle(.trBordered)
+                Button { model.ruleDraft = RuleDraft(tagID: tag.id) } label: { Label(L("New rule"), systemImage: "plus") }
+                    .buttonStyle(.trBordered)
+            }
+            .padding(.trailing, 8)
+            .padding(.bottom, 10)
+            if all.isEmpty {
+                Text(L("No rules. This tag is used by hand and in sessions only.")).foregroundStyle(Theme.muted).padding(.vertical, 10)
+            } else if shown.isEmpty {
+                Text(L("None of its rules matched anything this week.")).foregroundStyle(Theme.muted).padding(.vertical, 10)
+            }
+            ForEach(shown) { rule in
+                Hairline().padding(.trailing, 8)
+                RuleRow(rule: rule, hits: stats.hits[rule.id ?? 0] ?? 0)
+            }
+            if folds {
+                Hairline().padding(.trailing, 8)
+                Button(showsAll ? L("Show only those used this week") : String(format: L("Show all %d rules"), all.count)) { showsAll.toggle() }
+                    .buttonStyle(.trLink).padding(.vertical, 10)
+            }
+        }
     }
 }
 
-extension Rule {
-    /// Names for the preset apps, used when the app is not installed.
-    private static let knownApps = [
-        "com.figma.Desktop": "Figma", "company.thebrowser.Browser": "Arc", "com.bohemiancoding.sketch3": "Sketch",
-        "com.googlecode.iterm2": "iTerm", "com.tinyspeck.slackmacgap": "Slack", "com.tencent.xinWeChat": "WeChat",
-        "us.zoom.xos": "Zoom", "com.microsoft.teams2": "Teams", "com.electron.lark": "Lark",
-        "com.valvesoftware.steam": "Steam", "com.epicgames.EpicGamesLauncher": "Epic Games",
-        "org.mozilla.firefox": "Firefox", "com.kingsoft.wpsoffice.mac": "WPS Office", "dev.zed.Zed": "Zed",
-        "com.brave.Browser": "Brave", "net.battle.app": "Battle.net", "com.mojang.minecraftlauncher": "Minecraft",
-        "com.todesktop.230313mzl4w4u92": "Cursor", "com.tencent.qq": "QQ", "com.tencent.meeting": "Tencent Meeting", "com.microsoft.VSCode": "VS Code", "com.apple.MobileSMS": "Messages",
-    ]
+struct RuleRow: View {
+    @EnvironmentObject private var model: AppModel
+    let rule: Rule
+    let hits: Int
+    @State private var hovering = false
 
-    /// The value in a readable form: categories without their prefix, bundle
-    /// identifiers as the app's name when it is installed.
-    var shortValue: String {
-        switch field {
-        case .category: return value.replacingOccurrences(of: "public.app-category.", with: "")
-        case .app:
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: value) {
-                return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    private func edit() { model.ruleDraft = RuleDraft(ruleID: rule.id, tagID: rule.tagID, conditions: rule.conditions) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: edit) {
+                HStack(spacing: 10) {
+                    if rule.field == .app, rule.op == .equals { AppIcon(bundleID: rule.value, size: 18) }
+                    else { Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(Theme.muted).frame(width: 18) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(rule.conditions.enumerated()), id: \.offset) { index, condition in
+                            HStack(spacing: 5) {
+                                Text((index > 0 ? L("and") + " " : "") + condition.field.displayName + " " + condition.op.displayName)
+                                    .foregroundStyle(Theme.muted).fixedSize()
+                                Text(condition.shortValue).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Text(hits > 0 ? String(format: L("%d this week"), hits) : "–")
+                        .font(TypeScale.caption).foregroundStyle(Theme.muted).fixedSize()
+                }
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
             }
-            if let known = Self.knownApps[value] { return known }
-            // "com.sublimetext.4" reads better as "sublimetext 4" than as "4".
-            let parts = value.split(separator: ".").map(String.init)
-            if let last = parts.last, parts.count > 1, last.allSatisfy(\.isNumber) { return "\(parts[parts.count - 2]) \(last)" }
-            return parts.last ?? value
-        default: return value
+            .buttonStyle(.plain)
+            .help(rule.sentence)
+            IconButton(symbol: "trash", label: L("Delete rule")) { model.deleteRule(rule) }.opacity(hovering ? 1 : 0)
         }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button(L("Change rule…"), action: edit)
+            Button(L("Delete rule"), role: .destructive) { model.deleteRule(rule) }
+        }
+    }
+
+    private var symbol: String {
+        switch rule.field {
+        case .app: return "app"
+        case .category: return "square.grid.2x2"
+        case .path: return "folder"
+        case .url: return "globe"
+        case .title: return "macwindow"
+        }
+    }
+}
+
+// MARK: Untagged
+
+/// What no rule caught this week, and rules worth making.
+struct UntaggedSection: View {
+    @EnvironmentObject private var model: AppModel
+    let stats: TagWeekStats
+
+    var body: some View {
+        if !stats.suggestions.isEmpty {
+            Card(padding: EdgeInsets(top: 18, leading: 20, bottom: 12, trailing: 20)) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(L("You keep tagging these by hand")).font(TypeScale.heading).padding(.bottom, 10)
+                    ForEach(stats.suggestions) { item in
+                        Hairline()
+                        HStack(spacing: 10) {
+                            Swatch(item.tag, size: 10, round: true)
+                            Text(String(format: L("%1$@ was tagged %2$@ by hand %3$d times."), item.label, item.tag.displayName, item.count))
+                            Spacer(minLength: 8)
+                            Button(L("Make it a rule")) { model.ruleDraft = RuleDraft(tagID: item.tag.id, conditions: [item.condition]) }
+                                .buttonStyle(TRButtonStyle(kind: .bordered, height: 28))
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
+            }
+        }
+        Card(padding: EdgeInsets(top: 18, leading: 20, bottom: 12, trailing: 20)) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L("Without a tag this week")).font(TypeScale.heading).padding(.bottom, 10)
+                if stats.loose.isEmpty {
+                    Label(L("Everything this week has a tag"), systemImage: "checkmark.circle").foregroundStyle(Theme.muted).padding(.vertical, 12)
+                }
+                ForEach(stats.loose.prefix(20)) { item in
+                    Hairline()
+                    HStack(spacing: 12) {
+                        if item.field == .app { AppIcon(bundleID: item.value, size: 22) }
+                        else { Image(systemName: "globe").foregroundStyle(Theme.muted).frame(width: 22) }
+                        Text(item.label).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(Fmt.duration(item.seconds)).foregroundStyle(Theme.muted)
+                        Menu {
+                            ForEach(model.tags.filter(\.enabled)) { tag in
+                                Button(tag.displayName) { model.save(draft(item, tag)) }
+                            }
+                            Divider()
+                            Button(L("Make a rule…")) { model.ruleDraft = draft(item, nil) }
+                        } label: { Text(L("Choose tag")).padding(.horizontal, 10) }
+                        .fixedSize()
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
+    private func draft(_ item: LooseItem, _ tag: Tag?) -> RuleDraft {
+        RuleDraft(tagID: tag?.id, conditions: [RuleCondition(field: item.field, op: item.field == .app ? .equals : .contains, value: item.value)])
     }
 }
 
@@ -275,7 +419,8 @@ struct NewTagForm: View {
                                 .overlay(Circle().strokeBorder(colorIndex == index ? Palette.color(index) : .clear, lineWidth: 1.5))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(L("Colour")) \(index + 1)")
+                        .help(Theme.paletteNames[index])
+                        .accessibilityLabel(Theme.paletteNames[index])
                         .accessibilityAddTraits(colorIndex == index ? .isSelected : [])
                     }
                 }
@@ -293,15 +438,12 @@ struct NewTagForm: View {
                     .padding(18)
                     .frame(width: 440)
                 }
-                Text(L("Pick nothing to use the tag by hand only. Rules on file paths or window titles can be added on the Rules page."))
-                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
                 Button(L("Cancel"), action: done).keyboardShortcut(.cancelAction)
                 Button(L("Save")) {
-                    model.addTag(name: name, colorIndex: colorIndex, apps: apps, sites: Set(sites))
+                    if let id = model.addTag(name: name, colorIndex: colorIndex, apps: apps, sites: Set(sites)) { model.openTag = id }
                     done()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -320,38 +462,6 @@ struct NewTagForm: View {
         }
     }
 }
-
-/// Field, comparison and value of one rule, as three inline controls.
-struct RuleFields: View {
-    @Binding var field: RuleField
-    @Binding var op: RuleOp
-    @Binding var value: String
-    var onSubmit: () -> Void = {}
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Picker(L("Field"), selection: $field) {
-                ForEach(RuleField.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }
-            .labelsHidden()
-            .fixedSize()
-            Picker(L("Match"), selection: $op) {
-                ForEach(RuleOp.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }
-            .labelsHidden()
-            .fixedSize()
-            TextField(field.placeholder, text: $value)
-                .textFieldStyle(.plain)
-                .font(Theme.mono)
-                .onSubmit(onSubmit)
-                .padding(.horizontal, 10)
-                .frame(minWidth: 140, maxWidth: .infinity)
-                .frame(height: 32)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
-        }
-    }
-}
-
 
 /// A tag's name in each language Trace speaks. The language on screen comes
 /// first; the others are optional and fall back to it, or for a preset to
@@ -377,9 +487,6 @@ struct TagNameEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("Rename tag")).font(.system(size: 17, weight: .semibold))
-                Text(L("Give it a name in each language you use. A language left empty shows the name below it."))
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(languages, id: \.code) { language in
@@ -412,10 +519,11 @@ struct TagNameEditor: View {
     private func save() {
         // The language on screen first: for a custom tag it may become the
         // name every other language falls back to.
-        for language in languages {
+        let changes = languages.compactMap { language -> (language: String, name: String)? in
             let new = (names[language.code] ?? "").trimmingCharacters(in: .whitespaces)
             let old = tag.name(in: language.code) ?? (language.code == L10n.code ? tag.displayName : "")
-            if new != old { model.renameTag(tag, to: new, language: language.code) }
+            return new == old ? nil : (language.code, new)
         }
+        model.renameTag(tag, to: changes)
     }
 }

@@ -13,7 +13,7 @@ final class ActivityWatcher: ObservableObject {
     @Published private(set) var isSelfInFront = false
     @Published var isPaused = false {
         didSet {
-            if isPaused { current = nil } else { resume?.invalidate() }
+            if isPaused { current = nil; finish() } else { resume?.invalidate() }
         }
     }
 
@@ -45,6 +45,10 @@ final class ActivityWatcher: ObservableObject {
     /// there. Off: only the app in front, or a call, does.
     var anySoundMeansPresent = false
     private var breakNext = false
+    /// The last look at the Mac was recorded, so the next one follows on it.
+    private var isRecording = false
+    /// Something changed while a window was still being read.
+    private var looksAgain = false
     private var resume: Timer?
 
     /// The last moment the user was at the Mac, while they are away: no
@@ -70,12 +74,20 @@ final class ActivityWatcher: ObservableObject {
     private var lastWindow: (pid: pid_t, info: AXReader.WindowInfo)?
 
     private static let interval: TimeInterval = 2
-    private static let openInterval: TimeInterval = 10
+    nonisolated private static let openInterval: TimeInterval = 10
     private static let ignored: Set<String> = ["com.apple.loginwindow", "com.apple.ScreenSaver.Engine"]
     private static let browsers: Set<String> = [
         "com.apple.Safari", "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox",
         "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
     ]
+
+    /// Every app that opens web pages, whether it is on the list or not.
+    private static let webApps: Set<String> = {
+        guard let page = URL(string: "https://example.com") else { return browsers }
+        return browsers.union(NSWorkspace.shared.urlsForApplications(toOpen: page).compactMap { Bundle(url: $0)?.bundleIdentifier })
+    }()
+
+    static func isBrowser(_ bundleID: String) -> Bool { webApps.contains(bundleID) }
 
     init(store: EventStore) {
         self.store = store
@@ -165,6 +177,8 @@ final class ActivityWatcher: ObservableObject {
     /// this moment is kept apart from what came before. Used when a session
     /// starts or stops.
     func splitNow() {
+        // The demo records nothing, and never starts.
+        guard timer != nil else { return }
         breakNext = true
         tick()
     }
@@ -180,6 +194,14 @@ final class ActivityWatcher: ObservableObject {
         resume = timer
     }
 
+    /// What is in front from here on is not recorded; what was before ends now.
+    private func finish() {
+        guard isRecording else { return }
+        isRecording = false
+        let now = Date(), pulse = Self.interval * 5
+        queue.async { [store] in try? store.finishLast(at: now, pulse: pulse) }
+    }
+
     private func tick() {
         let trusted = AXReader.isTrusted
         if trusted != isTrusted { isTrusted = trusted }
@@ -192,11 +214,16 @@ final class ActivityWatcher: ObservableObject {
         let listening = onCall || (front?.bundleIdentifier.map(audible.contains) ?? false)
             || (anySoundMeansPresent && !audible.isEmpty)
         trackPresence(now: now, idleSeconds: idleSeconds, listening: listening)
-        guard !isPaused, !busy else { return }
+        guard !isPaused else { return }
+        guard !busy else {
+            looksAgain = true
+            return
+        }
         sampleBackground(at: now)
         if idleSeconds >= idleThreshold && !listening {
             if !isIdle {
                 isIdle = true
+                isRecording = false
                 current = nil
                 // The last event kept growing while nobody was there; cut it back.
                 let lastInput = now.addingTimeInterval(-idleSeconds)
@@ -214,37 +241,45 @@ final class ActivityWatcher: ObservableObject {
               !Self.ignored.contains(bundleID),
               !selfInFront else {
             if current != nil { current = nil }
+            finish()
             return
         }
         if excluded.contains(bundleID) {
             if current != nil { current = nil }
+            finish()
             return
         }
 
         let pid = app.processIdentifier
         let name = app.localizedName ?? bundleID
         let category = category(for: bundleID, bundleURL: app.bundleURL)
-        let isBrowser = Self.browsers.contains(bundleID)
+        let isBrowser = Self.isBrowser(bundleID)
 
         busy = true
         let pulse = Self.interval * 5
         let previous = lastWindow?.pid == pid ? lastWindow?.info : nil
         let (titles, files, urls) = (captureTitles, captureFiles, captureURLs)
         let telegramChat = titles && captureTelegramChats && bundleID == "ru.keepcoder.Telegram"
-        let forceNew = breakNext
+        let follows = isRecording
+        let forceNew = breakNext || !follows
         breakNext = false
+        isRecording = true
         queue.async { [store] in
             let window = trusted
                 ? AXReader.focusedWindow(pid: pid, isBrowser: isBrowser && urls, telegramChat: telegramChat, previous: previous) : .init()
             let sample = Sample(bundleID: bundleID, appName: name, category: category,
                                 title: titles ? window.title : "",
                                 path: files ? window.path : nil, url: urls ? window.url : nil)
-            _ = try? store.heartbeat(sample, at: now, pulse: pulse, forceNew: forceNew)
+            _ = try? store.heartbeat(sample, at: now, pulse: pulse, forceNew: forceNew, follows: follows)
             DispatchQueue.main.async {
                 if self.current != sample { self.currentSince = now }
                 self.current = sample
                 self.lastWindow = (pid, window)
                 self.busy = false
+                if self.looksAgain {
+                    self.looksAgain = false
+                    self.tick()
+                }
             }
         }
     }
@@ -261,7 +296,10 @@ final class ActivityWatcher: ObservableObject {
         let (excluded, pulse) = (excluded, Self.interval * 5)
         queue.async { [store] in
             let active = AudioMonitor.current().filter { !excluded.contains($0.bundleID) }
-            try? store.backgroundHeartbeat(active.map { (bundleID: $0.bundleID, appName: $0.appName, layer: $0.layer) }, at: now, pulse: pulse)
+            let kinds = Dictionary(active.map { ($0.bundleID, Self.declaredCategory($0.bundleID)) }, uniquingKeysWith: { a, _ in a })
+                .compactMapValues { $0 }
+            try? store.backgroundHeartbeat(active.map { (bundleID: $0.bundleID, appName: $0.appName, layer: $0.layer) },
+                                           categories: kinds, at: now, pulse: pulse)
             DispatchQueue.main.async {
                 if self.background != active { self.background = active }
                 self.audible = Set(active.filter { $0.layer == .audio }.map(\.bundleID))
@@ -279,8 +317,22 @@ final class ActivityWatcher: ObservableObject {
         if apps != open { open = apps }
         let items = apps.map { (bundleID: $0.bundleID, appName: $0.appName, layer: $0.isShowing ? Layer.visible : .open) }
         queue.async { [store] in
-            try? store.backgroundHeartbeat(items, at: now, pulse: Self.openInterval * 3)
+            let kinds = Dictionary(items.map { ($0.bundleID, Self.declaredCategory($0.bundleID)) }, uniquingKeysWith: { a, _ in a })
+                .compactMapValues { $0 }
+            try? store.backgroundHeartbeat(items, categories: kinds, at: now, pulse: Self.openInterval * 3)
         }
+    }
+
+    /// What kind of app each background app says it is. Only used on the
+    /// watcher's queue, one sample at a time.
+    nonisolated(unsafe) private static var declared: [String: String?] = [:]
+
+    nonisolated private static func declaredCategory(_ bundleID: String) -> String? {
+        if let known = declared[bundleID] { return known }
+        let value = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).flatMap { Bundle(url: $0) }?
+            .object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String
+        declared.updateValue(value, forKey: bundleID)
+        return value
     }
 
     private func category(for bundleID: String, bundleURL: URL?) -> String? {

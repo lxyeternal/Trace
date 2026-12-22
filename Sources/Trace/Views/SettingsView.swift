@@ -6,12 +6,13 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
 
     private enum Tab: String, CaseIterable, Identifiable {
-        case general, recording, privacy, sync, data
+        case general, reminders, recording, privacy, sync, data
         var id: String { rawValue }
 
         var symbol: String {
             switch self {
             case .general: return "gearshape"
+            case .reminders: return "bell"
             case .recording: return "waveform"
             case .privacy: return "hand.raised"
             case .sync: return "icloud"
@@ -22,10 +23,11 @@ struct SettingsView: View {
         var title: String {
             switch self {
             case .general: return L("General")
+            case .reminders: return L("Reminders and shortcuts")
             case .recording: return L("What is recorded")
             case .privacy: return L("Privacy and exclusions")
             case .sync: return L("Sync")
-            case .data: return L("Data and export")
+            case .data: return L("Data and backups")
             }
         }
     }
@@ -66,23 +68,18 @@ struct SettingsView: View {
                     Text(tab.title).font(.system(size: 20, weight: .bold)).tracking(-0.3)
                     switch tab {
                     case .general: grouped { general }
-                    case .recording:
-                        grouped { recording }
-                        Text(L("The app in front and how long you stay are always recorded. Keystrokes and screen contents never are."))
-                            .font(TypeScale.caption)
-                            .foregroundStyle(Theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
+                    case .reminders:
+                        grouped { reminders }
+                    case .recording: grouped { recording }
                     case .privacy: privacy
                     case .sync: grouped { sync }
                     case .data: grouped { data }
                     }
-                    Label(model.syncFolder == nil
-                          ? L("All data stays on this Mac. Trace never connects to the network.")
-                          : L("Trace itself never connects to the network. Records are also written to your sync folder."),
+                    if tab == .privacy || tab == .sync { Label(promise,
                           systemImage: "lock")
                         .font(TypeScale.caption)
                         .foregroundStyle(Theme.muted)
-                        .padding(.top, 8)
+                        .padding(.top, 8) }
                 }
                 .padding(EdgeInsets(top: 24, leading: 28, bottom: 24, trailing: 28))
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -96,7 +93,30 @@ struct SettingsView: View {
         .foregroundStyle(Theme.ink)
     }
 
+    /// What leaves this Mac, in one sentence that is true for these settings.
+    private var promise: String {
+        if model.checksForUpdates {
+            return model.syncFolder == nil
+                ? L("All records stay on this Mac. The only thing Trace uses the network for is asking GitHub for its newest version.")
+                : L("Records are also written to your sync folder. The only thing Trace itself uses the network for is asking GitHub for its newest version.")
+        }
+        return model.syncFolder == nil ? L("All data stays on this Mac. Trace never connects to the network.")
+                                       : L("Trace itself never connects to the network. Records are also written to your sync folder.")
+    }
+
     // MARK: Panes
+
+    @ViewBuilder private var reminders: some View {
+        row(L("Goals and limits"), L("A notification when a goal is met, and when a limit is almost or fully used up. Once each.")) {
+            Toggle(L("Goals and limits"), isOn: $model.notifiesGoals).toggleStyle(.switch).labelsHidden()
+        }
+        row(L("Ask about time away"), L("After 10 minutes to 5 hours away, Trace asks what you did, in its window and in the menu bar. Nothing pops up.")) {
+            Toggle(L("Ask about time away"), isOn: $model.asksAfterAway).toggleStyle(.switch).labelsHidden()
+        }
+        row(L("Open Trace from anywhere"), L("A shortcut that works in every app")) { KeyRecorder(action: .open) }
+        row(L("Start or stop a session from anywhere"), L("Starts with the tag of your last session"), last: true) { KeyRecorder(action: .session) }
+            .help(L("Also for the Shortcuts app and scripts: open the address trace://start?tag=Study&minutes=25, trace://stop or trace://log."))
+    }
 
     @ViewBuilder private var general: some View {
         row(L("Appearance"), L("Light, dark, or follow the macOS setting")) {
@@ -118,7 +138,7 @@ struct SettingsView: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
         }
-        row(L("Idle time"), L("With no keyboard or mouse input for this long you count as away, unless you are on a call or the app in front is playing sound")) {
+        row(L("Count as away after"), L("With no keyboard or mouse input for this long you count as away, unless you are on a call or the app in front is playing sound")) {
             Picker(L("Idle time"), selection: $model.idleMinutes) {
                 ForEach([1, 3, 5, 10, 15], id: \.self) { Text(String(format: L("%d min"), $0)).tag($0) }
             }
@@ -131,7 +151,8 @@ struct SettingsView: View {
         row(L("Show my calendar"),
             model.calendarDenied
                 ? L("Trace is not allowed to read calendars. Allow it in System Settings, under Privacy & Security.")
-                : L("The day's events from the Calendar app appear on the Calendar page and as lanes on the Timeline page. Read only; nothing is stored.")) {
+                : L("The day's events from the Calendar app appear on the Calendar page and beside what you did on the Day page. Read only; nothing is stored."),
+            status: model.calendarDenied ? L("Trace is not allowed to read calendars. Allow it in System Settings, under Privacy & Security.") : nil) {
             if model.calendarDenied {
                 Button(L("Open System Settings")) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
@@ -144,8 +165,25 @@ struct SettingsView: View {
                     .toggleStyle(.switch).labelsHidden().disabled(model.isDemo)
             }
         }
-        row(L("Sessions notice when you leave"), L("Away for 15 minutes to 2 hours is left out of a running session. Longer, or a Mac asleep for 30 minutes, ends it at the moment you left. Off: a session runs until you stop it."), last: true) {
+        row(L("Sessions notice when you leave"), L("Away for 15 minutes to 2 hours is left out of a running session. Longer, or a Mac asleep for 30 minutes, ends it at the moment you left. Off: a session runs until you stop it.")) {
             Toggle(L("Sessions notice when you leave"), isOn: $model.pausesSessionsWhenAway).toggleStyle(.switch).labelsHidden()
+        }
+        row(L("Check for new versions"), L("Asks GitHub when Trace starts. Off by default, because it uses the network; nothing about you is sent."), status: versionNote, last: true) {
+            if case let .available(_, page) = model.update {
+                Button(L("See what is new")) { NSWorkspace.shared.open(page) }.buttonStyle(.trProminent)
+            }
+            Toggle(L("Check for new versions"), isOn: $model.checksForUpdates).toggleStyle(.switch).labelsHidden()
+        }
+    }
+
+    private var versionNote: String {
+        let own = String(format: L("This is version %@."), AppModel.version)
+        switch model.update {
+        case .available(let version, _): return String(format: L("Version %@ is out."), version) + " " + own
+        case .checking: return own + " " + L("Checking…")
+        case .current: return own + " " + L("It is the newest.")
+        case .failed: return own + " " + L("GitHub could not be reached.")
+        case .unknown: return own
         }
     }
 
@@ -181,6 +219,7 @@ struct SettingsView: View {
         row(L("Sync with iCloud"),
             iCloud == nil ? L("iCloud Drive is not turned on for this Mac. Turn it on in System Settings, or use another folder below.")
                           : L("Keeps your records backed up in iCloud Drive and in step across your Macs. Nothing to set up."),
+            status: iCloud == nil ? L("iCloud Drive is not turned on for this Mac. Turn it on in System Settings, or use another folder below.") : nil,
             last: model.syncFolder == nil) {
             Toggle(L("Sync with iCloud"), isOn: Binding(
                 get: { usesICloud },
@@ -220,7 +259,7 @@ struct SettingsView: View {
             }
         } else {
             if let error = model.syncError {
-                Text(error).font(.system(size: 12)).foregroundStyle(Palette.color(4))
+                Text(error).font(.system(size: 12)).foregroundStyle(Theme.warning)
             }
             Text(L("Sync is off until you turn it on. Your records are then also stored in iCloud Drive as readable files, in a folder named Trace. Turning it off removes the other Macs' records from this Mac and leaves the files in place."))
                 .font(.system(size: 12))
@@ -259,10 +298,18 @@ struct SettingsView: View {
             }
             .buttonStyle(.trBordered)
         }
+        row(L("Weekly backup"), L("A copy next to the database every week; the last three are kept."),
+            status: model.lastBackup.map { String(format: L("Newest: %@"), Fmt.date($0)) }) {
+            Toggle(L("Weekly backup"), isOn: $model.backsUp).toggleStyle(.switch).labelsHidden().disabled(model.isDemo)
+        }
+        row(L("Back up and restore"), L("Everything in one file: records, tags, rules, goals and sessions")) {
+            Button(L("Back up…")) { model.saveBackup() }.buttonStyle(.trBordered)
+            Button(L("Restore…")) { model.restoreBackup() }.buttonStyle(.trBordered).disabled(model.isDemo)
+        }
         row(L("Erase records"), L("Deletes every recorded stay. Tags and rules are kept. This cannot be undone."), last: true) {
             Button(L("Erase…")) { confirmsErase = true }
                 .buttonStyle(.trBordered)
-                .foregroundStyle(Palette.color(4))
+                .foregroundStyle(Theme.warning)
         }
         .confirmationDialog(L("Erase every record?"), isPresented: $confirmsErase) {
             Button(L("Erase all records"), role: .destructive) { model.eraseAllRecords() }
@@ -280,7 +327,8 @@ struct SettingsView: View {
             .raised(radius: 12)
     }
 
-    private func row<Control: View>(_ title: String, _ note: String, mono: Bool = false, last: Bool = false,
+    /// `note` shows when the pointer rests on the row; `status` is always there.
+    private func row<Control: View>(_ title: String, _ note: String, status: String? = nil, mono: Bool = false, last: Bool = false,
                                     @ViewBuilder control: () -> Control) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 20) {
@@ -289,15 +337,18 @@ struct SettingsView: View {
                     if mono {
                         Text(note).font(Theme.mono).foregroundStyle(Theme.muted)
                             .lineLimit(1).truncationMode(.middle).help(note)
-                    } else {
-                        Text(note).font(TypeScale.caption).foregroundStyle(Theme.muted)
+                    } else if let status, !status.isEmpty {
+                        Text(status).font(TypeScale.caption).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                control()
+                HStack(spacing: 8) { control() }
             }
-            .padding(.vertical, 12)
+            .frame(minHeight: 46)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+            .help(note)
             if !last { Hairline() }
         }
     }

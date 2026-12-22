@@ -15,9 +15,8 @@ extension ReportPeriod {
 /// when in the day it falls, and the sites and files used most.
 struct ReportsView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var report = RangeReport()
-    @State private var previousTotal: TimeInterval = 0
-    @State private var review: PeriodReview?
+    /// What is on the page; nil until the first report is ready.
+    @State private var shown: LoadedReport?
 
     private var period: ReportPeriod { model.reportPeriod }
 
@@ -42,54 +41,65 @@ struct ReportsView: View {
 
     var body: some View {
         Page(scrollKey: range) {
-            PageHeader(title: L("Reports"), subtitle: rangeTitle) {
-                HStack(spacing: 4) {
-                    IconButton(symbol: "chevron.left", label: L("Previous period")) { shift(-1) }
-                    IconButton(symbol: "chevron.right", label: L("Next period")) { shift(1) }
-                        .disabled(isCurrent)
-                        .opacity(isCurrent ? 0.4 : 1)
-                }
+            PageHeader(title: rangeTitle) {
+                PeriodSteps(isCurrent: isCurrent, canGoForward: !isCurrent, backLabel: L("Previous period"), forwardLabel: L("Next period"),
+                            back: { shift(-1) }, today: { model.reportAnchor = Date() }, forward: { shift(1) })
             } trailing: {
                 Segmented(options: ReportPeriod.allCases.map { ($0, $0.title) }, selection: $model.reportPeriod)
                 Button(L("Export CSV")) { model.exportCSV(range, name: rangeTitle) }
                     .buttonStyle(.trBordered)
-                    .disabled(report.total == 0)
+                    .disabled(shown?.range != range || shown?.report.total == 0)
             }
         } content: {
-            if report.total == 0 {
-                Card { EmptyState(title: L("Nothing recorded in this period"),
-                                  note: L("Pick another period with the arrows above."), symbol: "chart.bar")
-                    .frame(minHeight: 420)
-                }
+            if let shown {
+                Group { sections(shown) }
+                    // The old report stays, dimmed, until the new one is ready.
+                    .opacity(shown.range == range ? 1 : 0.45)
+                    .allowsHitTesting(shown.range == range)
             } else {
-                if let review {
-                    ReviewCard(review: review, period: period)
-                }
-                Fold {
-                    TrendCard(report: report, period: period, previousTotal: previousTotal)
-                    TagSummaryCard(report: report).column(min: 300, max: 380)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                if period == .year {
-                    YearCalendarCard(report: report)
-                }
-                HeatCard(report: report)
-                if !report.projects.isEmpty {
-                    ProjectsCard(report: report)
-                }
-                Fold(below: 700) {
-                    if report.byDevice.count > 1 {
-                        DeviceCard(report: report)
-                    }
-                    ListCard(title: L("Top sites"), rows: Array(report.sites.prefix(6)), mono: false,
-                             empty: L("No web pages recorded"))
-                    ListCard(title: L("Top files"), rows: report.files.prefix(6).map {
-                        ItemTotal(label: Analyzer.abbreviate($0.label), seconds: $0.seconds)
-                    }, mono: true, empty: L("No files recorded"))
-                }
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 420)
             }
         }
-        .task(id: reloadKey) { load() }
+        .task(id: reloadKey) {
+            let loaded = await LoadedReport.load(period, range, model)
+            if !Task.isCancelled { shown = loaded }
+        }
+    }
+
+    @ViewBuilder private func sections(_ shown: LoadedReport) -> some View {
+        if shown.report.total == 0 {
+            Card { EmptyState(title: L("Nothing recorded in this period"),
+                              note: L("Pick another period with the arrows above."), symbol: "chart.bar")
+                .frame(minHeight: 420)
+            }
+        } else {
+            if let review = shown.review {
+                ReviewCard(review: review, period: shown.period, isCurrent: shown.range.contains(Date()))
+            }
+            Fold {
+                // The review above already compares the totals.
+                TrendCard(report: shown.report, period: shown.period, previousTotal: shown.review == nil ? shown.previousTotal : 0, isCurrent: shown.range.contains(Date()))
+                TagSummaryCard(report: shown.report).column(min: 300, max: 380)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if shown.period == .year {
+                YearCalendarCard(report: shown.report)
+            }
+            HeatCard(report: shown.report)
+            if !shown.report.projects.isEmpty {
+                ProjectsCard(report: shown.report)
+            }
+            Fold(below: 700) {
+                if shown.report.byDevice.count > 1 {
+                    DeviceCard(report: shown.report)
+                }
+                ListCard(title: L("Top sites"), rows: Array(shown.report.sites.prefix(6)), mono: false,
+                         empty: L("No web pages recorded"))
+                ListCard(title: L("Top files"), rows: shown.report.files.prefix(6).map {
+                    ItemTotal(label: Analyzer.abbreviate($0.label), seconds: $0.seconds)
+                }, mono: true, empty: L("No files recorded"))
+            }
+        }
     }
 
     private func shift(_ delta: Int) {
@@ -97,19 +107,36 @@ struct ReportsView: View {
               next <= Date() else { return }
         model.reportAnchor = next
     }
+}
 
-    private func load() {
-        let current = range
-        report = model.report(for: current)
-        if let before = Calendar.current.date(byAdding: period.component, value: -1, to: current.start),
-           let previous = Calendar.current.dateInterval(of: period.component, for: before) {
-            previousTotal = model.events(in: previous).reduce(0) { $0 + Analyzer.clipped($1, to: previous) }
+/// A report with what it is compared with.
+struct LoadedReport {
+    let period: ReportPeriod
+    let range: DateInterval
+    var report = RangeReport()
+    var previousTotal: TimeInterval = 0
+    var review: PeriodReview?
+
+    /// A year is a hundred thousand records, so this happens away from the main thread.
+    @MainActor static func load(_ period: ReportPeriod, _ range: DateInterval, _ model: AppModel) async -> LoadedReport {
+        let read = model.reader, tagger = model.tagger, projects = model.projects
+        // A period still running is compared with the same stretch of the one before.
+        let previous = Calendar.current.date(byAdding: period.component, value: -1, to: range.start)
+            .flatMap { Calendar.current.dateInterval(of: period.component, for: $0) }
+            .map { model.comparable($0, with: range) }
+        return await Task.detached(priority: .userInitiated) {
+            var loaded = LoadedReport(period: period, range: range)
+            let events = read(range)
+            loaded.report = Analyzer.report(events, in: range, tagger: tagger, projects: projects)
+            guard let previous else { return loaded }
+            let before = read(previous)
+            loaded.previousTotal = before.reduce(0) { $0 + Analyzer.clipped($1, to: previous) }
             // A year of day-by-day focus is slow and reads poorly; review weeks and months.
-            review = period == .year || report.total == 0 ? nil : model.review(for: current, previous: previous)
-        } else {
-            previousTotal = 0
-            review = nil
-        }
+            if period != .year, loaded.report.total > 0 {
+                loaded.review = Analyzer.review(events, in: range, previous: before, in: previous, tagger: tagger, projects: projects)
+            }
+            return loaded
+        }.value
     }
 }
 
@@ -119,6 +146,8 @@ private struct TrendCard: View {
     let report: RangeReport
     let period: ReportPeriod
     let previousTotal: TimeInterval
+    /// The period is not over yet.
+    let isCurrent: Bool
 
     private struct Column: Identifiable {
         let id: Int
@@ -167,7 +196,7 @@ private struct TrendCard: View {
         var parts = [L("Daily average") + " " + Fmt.duration(report.dailyAverage)]
         if previousTotal > 0 {
             let percent = Int(((report.total - previousTotal) / previousTotal * 100).rounded())
-            parts.append(String(format: L("%@ vs previous period"), percent >= 0 ? "+\(percent)%" : "\(percent)%"))
+            parts.append(String(format: isCurrent ? L("%@ vs the same days before") : L("%@ vs previous period"), percent >= 0 ? "+\(percent)%" : "\(percent)%"))
         }
         return parts.joined(separator: " · ")
     }
@@ -194,7 +223,7 @@ private struct TrendCard: View {
                                 model.reportPeriod = .month
                             } else {
                                 model.day = date
-                                model.pane = .overview
+                                model.openDay()
                             }
                         } label: {
                             VStack(spacing: 6) {
@@ -271,7 +300,7 @@ private struct HeatCard: View {
         let cells = Dictionary(uniqueKeysWithValues: report.heat.map { ($0.id, $0.seconds) })
         let peak = max(report.heat.map(\.seconds).max() ?? 0, 1)
 
-        return Group {
+        return Card {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: L("Active hours"), note: L("The darker the cell, the fuller that hour was"))
                 VStack(spacing: 4) {
@@ -281,21 +310,20 @@ private struct HeatCard: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.muted)
                                 .frame(width: 32, alignment: .leading)
-                            HStack(spacing: 3) {
-                                ForEach(0..<24, id: \.self) { hour in
-                                    let seconds = cells[weekday * 24 + hour] ?? 0
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(seconds > 0 ? Theme.brand.opacity(0.2 + 0.8 * seconds / peak) : Theme.bg)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 20)
-                                        .help("\(symbols[weekday - 1]) \(String(format: "%02d:00", hour)) · \(Fmt.duration(seconds))")
-                                        .accessibilityElement()
-                                        .accessibilityLabel("\(symbols[weekday - 1]) \(String(format: "%02d:00", hour))")
-                                        .accessibilityValue(Fmt.duration(seconds))
-                                        // Empty hours would only be noise to step through.
-                                        .accessibilityHidden(seconds < 1)
-                                }
+                            CellCanvas(cells: Array(0..<24)) { hour, size in
+                                let width = (size.width - 23 * 3) / 24
+                                return CGRect(x: CGFloat(hour) * (width + 3), y: 0, width: width, height: size.height)
+                            } draw: { context, hour, rect in
+                                let seconds = cells[weekday * 24 + hour] ?? 0
+                                context.fill(Path(roundedRect: rect, cornerRadius: 4, style: .continuous),
+                                             with: .color(seconds > 0 ? Theme.brand.opacity(0.2 + 0.8 * seconds / peak) : Theme.bg))
+                            } tip: { hour in
+                                "\(symbols[weekday - 1]) \(String(format: "%02d:00", hour)) · \(Fmt.duration(cells[weekday * 24 + hour] ?? 0))"
+                            } isSpoken: { hour in
+                                // Empty hours would only be noise to step through.
+                                (cells[weekday * 24 + hour] ?? 0) >= 1
                             }
+                            .frame(height: 20)
                         }
                     }
                     HStack(spacing: 8) {
@@ -324,7 +352,13 @@ private struct ReviewCard: View {
     let review: PeriodReview
     let period: ReportPeriod
 
-    private var before: String { period == .week ? L("the week before") : L("the month before") }
+    /// The period is not over yet, so it is compared with as many days.
+    let isCurrent: Bool
+
+    private var before: String {
+        if isCurrent { return period == .week ? L("the same days last week") : L("the same days last month") }
+        return period == .week ? L("the week before") : L("the month before")
+    }
 
     private struct Line: Identifiable {
         let id: Int
@@ -410,14 +444,19 @@ private struct ReviewCard: View {
 
 /// Time per project, found from the folders of the files that were open.
 private struct ProjectsCard: View {
+    @EnvironmentObject private var model: AppModel
     let report: RangeReport
 
     var body: some View {
         let rows = Array(report.projects.prefix(8))
         let top = rows.first?.seconds ?? 1
-        Group {
+        Card {
             VStack(alignment: .leading, spacing: 12) {
-                SectionTitle(title: L("Projects"), note: L("Found from the folder each file is in"))
+                HStack {
+                    SectionTitle(title: L("Projects"), note: L("Found from the folder each file is in"))
+                    Spacer()
+                    Button(L("Manage projects")) { model.tagSection = .projects; model.pane = .tags }.buttonStyle(.trLink)
+                }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 28), GridItem(.flexible(), spacing: 28)], spacing: 10) {
                     ForEach(rows) { row in
                         VStack(spacing: 5) {
@@ -448,49 +487,38 @@ private struct YearCalendarCard: View {
         let peak = max(days.map(\.total).max() ?? 0, 1)
         // Columns are weeks; pad the first one so that weekdays line up.
         let lead = days.first.map { (calendar.component(.weekday, from: $0.day) - calendar.firstWeekday + 7) % 7 } ?? 0
-        let slots: [DayTotal?] = Array(repeating: nil, count: lead) + days.map { Optional($0) }
-        let weeks = stride(from: 0, to: slots.count, by: 7).map { Array(slots[$0..<min($0 + 7, slots.count)]) }
+        let weeks = CGFloat(max(1, (lead + days.count + 6) / 7))
+        let side = { (width: CGFloat) in max(2, (width - (weeks - 1) * 3) / weeks) }
         let months = Fmt.shortMonths
         let today = calendar.startOfDay(for: Date())
 
         return Card(padding: .hv(20, 18)) {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(title: L("Every day of the year"), note: L("Click a day to open it"))
-                HStack(alignment: .top, spacing: 3) {
-                    ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
-                        VStack(spacing: 3) {
-                            // The month name sits above the week in which the month starts.
-                            let starts = week.compactMap { $0 }.first { calendar.component(.day, from: $0.day) == 1 }
-                            Text(starts.map { months[calendar.component(.month, from: $0.day) - 1] } ?? " ")
-                                .font(.system(size: 10))
-                                .foregroundStyle(Theme.muted)
-                                .fixedSize()
-                                .frame(width: 4, height: 12, alignment: .leading)
-                            ForEach(0..<7, id: \.self) { index in
-                                if index < week.count, let day = week[index] {
-                                    let isFuture = day.day > today
-                                    Button {
-                                        model.day = day.day
-                                        model.pane = .overview
-                                    } label: {
-                                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                            .fill(day.total > 0 ? Theme.brand.opacity(0.22 + 0.78 * day.total / peak) : Theme.bg)
-                                            .aspectRatio(1, contentMode: .fit)
-                                            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                .strokeBorder(calendar.isDate(day.day, inSameDayAs: today) ? Theme.ink : .clear, lineWidth: 1.5))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(isFuture)
-                                    .opacity(isFuture ? 0.4 : 1)
-                                    .help("\(Fmt.day(day.day)) · \(Fmt.duration(day.total))")
-                                    .accessibilityLabel(Fmt.day(day.day))
-                                    .accessibilityValue(Fmt.duration(day.total))
-                                } else {
-                                    Color.clear.aspectRatio(1, contentMode: .fit)
-                                }
-                            }
+                HeightForWidth(height: { 15 + side($0) * 7 + 18 }) {
+                    CellCanvas(cells: Array(days.indices)) { index, size in
+                        let side = side(size.width), slot = lead + index
+                        return CGRect(x: CGFloat(slot / 7) * (side + 3), y: 15 + CGFloat(slot % 7) * (side + 3), width: side, height: side)
+                    } draw: { context, index, rect in
+                        let day = days[index], shape = Path(roundedRect: rect, cornerRadius: 3, style: .continuous)
+                        var context = context
+                        // The month name sits above the week in which the month starts.
+                        if calendar.component(.day, from: day.day) == 1 {
+                            context.draw(Text(months[calendar.component(.month, from: day.day) - 1]).font(.system(size: 10)).foregroundStyle(Theme.muted),
+                                         at: CGPoint(x: rect.minX, y: 6), anchor: .leading)
                         }
-                        .frame(maxWidth: .infinity)
+                        if day.day > today { context.opacity = 0.4 }
+                        context.fill(shape, with: .color(day.total > 0 ? Theme.brand.opacity(0.22 + 0.78 * day.total / peak) : Theme.bg))
+                        if day.day == today {
+                            context.stroke(Path(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 2.5, style: .continuous),
+                                           with: .color(Theme.ink), lineWidth: 1.5)
+                        }
+                    } tip: { index in
+                        "\(Fmt.day(days[index].day)) · \(Fmt.duration(days[index].total))"
+                    } isSpoken: { days[$0].day <= today } action: { index in
+                        guard days[index].day <= today else { return }
+                        model.day = days[index].day
+                        model.openDay()
                     }
                 }
                 .accessibilityElement(children: .contain)

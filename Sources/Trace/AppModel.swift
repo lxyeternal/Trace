@@ -11,12 +11,31 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 enum Pane: String, CaseIterable, Identifiable {
-    case overview, timeline, calendar, focus, reports, tags, rules
+    case day, timeline, calendar, focus, reports, tags, rules
     var id: String { rawValue }
 }
 
-enum TimelineMode: String, CaseIterable, Identifiable {
-    case gantt, byTag, byApp, byProject, records
+/// How the Day page shows what happened, under its ribbon.
+enum DayMode: String, CaseIterable, Identifiable {
+    case summary, timeline, lanes, records
+    var id: String { rawValue }
+}
+
+/// What the summary of a day is sorted by.
+enum DayGrouping: String, CaseIterable, Identifiable {
+    case tag, app, document, project
+    var id: String { rawValue }
+}
+
+/// What the Tags page shows.
+enum TagSection: String, CaseIterable, Identifiable {
+    case tags, projects
+    var id: String { rawValue }
+}
+
+/// What the Rules page shows.
+enum RuleSection: String, CaseIterable, Identifiable {
+    case all, untagged
     var id: String { rawValue }
 }
 
@@ -56,25 +75,49 @@ final class AppModel: ObservableObject {
     let isDemo: Bool
 
     // Navigation and selection, shared so one page can send you to another.
-    @Published var pane: Pane = .overview
+    @Published var pane: Pane = .day
     /// The sidebar is folded away to leave the pages more room.
     @Published var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebarHidden") {
         didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebarHidden") }
     }
     /// Asks the page's search field to take the keyboard; the field clears it.
     @Published var wantsSearch = false
-    @Published var timelineMode: TimelineMode = .gantt
+    @Published var dayMode: DayMode = .summary
+    @Published var grouping: DayGrouping = .tag
+    /// Everything, web pages or files on the Timeline page.
+    @Published var timelineKind: TimelineKind = .all
+    @Published var timelineLayout = TimelineLayout(rawValue: UserDefaults.standard.string(forKey: "timelineLayout") ?? "") ?? .hours {
+        didSet { if !isDemo { UserDefaults.standard.set(timelineLayout.rawValue, forKey: "timelineLayout") } }
+    }
+    @Published var tagSection: TagSection = .tags
+    @Published var ruleSection: RuleSection = .all
+    /// The tag open on the Tags page.
+    @Published var openTag: Int64?
     @Published var activityFilter: ActivityFilter? { didSet { memo.removeAll() } }
-    @Published var query = "" { didSet { memo.removeAll() } }
+    @Published var query = "" { didSet { memo.removeAll(); if query.isEmpty { searchesAllDays = false } } }
+    /// The Timeline page looks through every day, not only the one shown.
+    @Published var searchesAllDays = false
     @Published var tagFilter: Int64? { didSet { memo.removeAll() } }
-    /// A stretch of the day picked in the timeline; the outline sums only this.
-    @Published var selection: DateInterval?
-    @Published var selectedBlock: Date?
-    @Published var selectedEventID: Int64?
+    /// A stretch of the day picked on the ribbon. Everything under the
+    /// ribbon is about this stretch alone.
+    @Published var selection: DateInterval? { didSet { if selection != oldValue { selectedIDs = [] } } }
+    /// The records picked in the list; several can be edited at once.
+    @Published var selectedIDs: Set<Int64> = []
     @Published var reportPeriod: ReportPeriod = .week
     @Published var reportAnchor = Date()
-    /// Prefills the new-rule form, e.g. from "Create rule" on untagged activity.
-    @Published var ruleDraft: (field: RuleField, value: String)?
+    /// The rule being written or changed, wherever that was asked for.
+    @Published var ruleDraft: RuleDraft?
+    /// The stretch of time away that is being written down.
+    @Published var offlineDraft: DateInterval?
+    /// Time away the user has just come back from and has not explained yet.
+    @Published var awayQuestion: DateInterval?
+    /// A short note at the foot of the window, with something to do about it.
+    @Published var toast: Toast?
+    /// Changes that can be taken back, and those that were.
+    @Published private(set) var undoStack: [Change] = []
+    @Published private(set) var redoStack: [Change] = []
+    private var toastTimer: DispatchWorkItem?
+    var lastGoalCheck = Date.distantPast
     @Published var showsOnboarding: Bool
     /// The short guide to the app, shown once after setup and from the Help menu.
     @Published var showsTour = false
@@ -82,12 +125,16 @@ final class AppModel: ObservableObject {
     /// The calendar day the clock was last seen in.
     private var today = Calendar.current.startOfDay(for: Date())
     @Published var day = Calendar.current.startOfDay(for: Date()) {
-        didSet { selection = nil; selectedBlock = nil; selectedEventID = nil; reload() }
+        didSet { selection = nil; selectedIDs = []; reload() }
     }
     @Published private(set) var events: [ActivityEvent] = []
     @Published private(set) var summary = DaySummary()
     @Published private(set) var blocks: [Block] = []
-    @Published private(set) var appRuns: [AppRun] = []
+    /// Stretches between the first and the last record in which nothing was
+    /// recorded on this Mac.
+    @Published private(set) var gaps: [DateInterval] = []
+    /// Time per tag in the week of the selected day, for weekly goals.
+    @Published private(set) var weekSeconds: [Int64: TimeInterval] = [:]
     /// Sound and microphone records of the selected day.
     @Published private(set) var background: [ActivityEvent] = []
     @Published private(set) var focus = FocusSummary()
@@ -170,6 +217,23 @@ final class AppModel: ObservableObject {
     @Published var pausesSessionsWhenAway: Bool {
         didSet { UserDefaults.standard.set(pausesSessionsWhenAway, forKey: "sessionAbsence") }
     }
+    /// Whether to ask what the user did after time away.
+    @Published var asksAfterAway: Bool {
+        didSet { UserDefaults.standard.set(asksAfterAway, forKey: "asksAfterAway"); if !asksAfterAway { awayQuestion = nil } }
+    }
+    /// Whether to say when a goal is met or a limit is about to be used up.
+    @Published var notifiesGoals: Bool {
+        didSet { UserDefaults.standard.set(notifiesGoals, forKey: "notifiesGoals"); if notifiesGoals { Notifier.prepare() } }
+    }
+    /// Whether a copy of the database is made every week.
+    @Published var backsUp: Bool { didSet { UserDefaults.standard.set(backsUp, forKey: "backsUp"); backUpIfDue() } }
+    @Published var lastBackup: Date?
+    /// Whether to look for new versions. Off unless the user turns it on:
+    /// it is the only thing that makes Trace use the network.
+    @Published var checksForUpdates: Bool {
+        didSet { UserDefaults.standard.set(checksForUpdates, forKey: "checksForUpdates"); if checksForUpdates { lookForUpdate() } }
+    }
+    @Published var update: UpdateState = .unknown
     /// What was done to a session while the user was away, until dismissed.
     @Published var sessionNotice: SessionNotice?
     @Published var captureURLs: Bool {
@@ -196,6 +260,8 @@ final class AppModel: ObservableObject {
     }
     /// Today's time per Mac, whatever the device filter; keyed by device id.
     @Published private(set) var deviceTotals: [String: TimeInterval] = [:]
+    /// Time two Macs were in use at once on the selected day.
+    private(set) var macOverlap: TimeInterval = 0
     @Published private(set) var syncFolder: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var syncError: String?
@@ -211,7 +277,8 @@ final class AppModel: ObservableObject {
     init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: ["captureTelegramChats": true, "captureTitles": true, "captureFiles": true, "captureURLs": true,
-                                     "captureBackground": true, "captureOpenApps": true, "sessionAbsence": true])
+                                     "captureBackground": true, "captureOpenApps": true, "sessionAbsence": true,
+                                     "asksAfterAway": true, "notifiesGoals": true, "backsUp": true])
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         language = AppLanguage(saved: defaults.string(forKey: "language") ?? "") ?? .system
         let minutes = defaults.integer(forKey: "idleMinutes")
@@ -224,6 +291,10 @@ final class AppModel: ObservableObject {
         captureOpenApps = defaults.bool(forKey: "captureOpenApps")
         anySoundMeansPresent = defaults.bool(forKey: "anySoundMeansPresent")
         pausesSessionsWhenAway = defaults.bool(forKey: "sessionAbsence")
+        asksAfterAway = defaults.bool(forKey: "asksAfterAway")
+        notifiesGoals = defaults.bool(forKey: "notifiesGoals")
+        backsUp = defaults.bool(forKey: "backsUp")
+        checksForUpdates = defaults.bool(forKey: "checksForUpdates")
         showsCalendar = defaults.bool(forKey: "showsCalendar")
         calendarMode = CalendarMode(rawValue: defaults.string(forKey: "calendarMode") ?? "") ?? .day
         excludedApps = defaults.stringArray(forKey: "excludedApps") ?? []
@@ -234,7 +305,7 @@ final class AppModel: ObservableObject {
             defaults.set(deviceID, forKey: "deviceID")
         }
         syncFolder = defaults.string(forKey: "syncFolder")
-        deviceName = defaults.string(forKey: "deviceName") ?? Host.current().localizedName ?? "Mac"
+        deviceName = CommandLine.arguments.contains("--demo") ? "MacBook Pro" : defaults.string(forKey: "deviceName") ?? Host.current().localizedName ?? "Mac"
 
         // Launch arguments, used for demos and screenshots; they are not saved.
         let args = CommandLine.arguments
@@ -262,7 +333,8 @@ final class AppModel: ObservableObject {
                 ?? support.appendingPathComponent("Trace", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent("trace.sqlite")
-            if let store = try? EventStore(path: file.path) {
+            let copy = folder.appendingPathComponent("Backups/before-1.0.sqlite")
+            if let store = try? EventStore(path: file.path, copyBeforeUpdate: copy) {
                 opened = store
                 url = file
             }
@@ -305,11 +377,27 @@ final class AppModel: ObservableObject {
                                         path: last.path, url: last.url), since: last.start)
             }
         }
+        if demo, args.contains("--demo-macs") { addDemoMac() }
         devices = (try? store.devices()) ?? []
         watchCalendar()
         reload()
+        lastBackup = newestBackup
+        // The delegate may be set up after the model.
+        DispatchQueue.main.async { [weak self] in
+            AppDelegate.shared?.openURL = { self?.open($0) }
+            guard let self else { return }
+            AppDelegate.shared?.menuBar = MenuBarController(model: self)
+            guard !self.isDemo else { return }
+            GlobalKeys.shared.perform = { [weak self] in self?.perform($0) }
+            GlobalKeys.shared.start()
+        }
         if !demo {
             watcher.start()
+            // Not in the way of starting up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+                self?.backUpIfDue()
+                if self?.checksForUpdates == true { self?.lookForUpdate() }
+            }
             let sync = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     self?.nextSync = Date().addingTimeInterval(300)
@@ -362,11 +450,18 @@ final class AppModel: ObservableObject {
     }
 
     /// Whether the page in front is about one day, so that the day can be changed.
-    var showsDay: Bool { pane == .overview || pane == .timeline || pane == .focus }
+    var showsDay: Bool { pane == .day || pane == .timeline || pane == .focus }
 
-    /// Puts the cursor in the search field, on a page that has one.
+    /// The latest moment that can have been recorded. The demo's day is
+    /// always a full one.
+    var latest: Date { isDemo ? max(Date(), Calendar.current.startOfDay(for: Date()).addingTimeInterval(21 * 3600)) : Date() }
+
+    /// What the page under the ribbon is about: the stretch picked, or the day.
+    var scope: DateInterval { selection ?? dayInterval }
+
+    /// Puts the cursor in the search field, on the page that has one.
     func find() {
-        if pane != .overview && pane != .timeline { pane = .timeline }
+        pane = .day
         wantsSearch = true
     }
 
@@ -389,9 +484,11 @@ final class AppModel: ObservableObject {
             }
             deviceTotals = totals
         }
+        macOverlap = devices.isEmpty ? 0 : Analyzer.overlap(events, in: interval)
         summary = Analyzer.summarize(events, in: interval, tagger: tagger)
         blocks = Analyzer.blocks(events, in: interval, tagger: tagger)
-        appRuns = Analyzer.appRuns(events, in: interval, tagger: tagger)
+        projects.apply((try? store.projectInfos()) ?? [], sites: (try? store.projectSites()) ?? [])
+        reloadGaps()
         background = ((try? store.background(from: interval.start, to: interval.end)) ?? [])
             .filter { deviceFilter == nil || $0.device == deviceFilter }
         focus = Analyzer.focus(events, in: interval, tagger: tagger)
@@ -405,11 +502,44 @@ final class AppModel: ObservableObject {
         }
         schedule = Analyzer.schedule(calendarEntries, in: interval)
         goals = (try? store.goals()) ?? []
+        reloadWeek()
         reloadStreaks()
+        checkGoals()
         if let before = Calendar.current.date(byAdding: .day, value: -1, to: day) {
-            let previous = DateInterval(start: before, end: day)
+            // Today is compared with yesterday up to the same time.
+            let until = isToday ? Calendar.current.date(byAdding: .day, value: -1, to: latest) ?? day : day
+            let previous = DateInterval(start: before, end: min(max(until, before), day))
             yesterdayTotal = events(in: previous).reduce(0) { $0 + (Analyzer.clipped($1, to: previous)) }
         }
+    }
+
+    /// Only this Mac's: what was done while it was off can be written down
+    /// here, not on another one.
+    private func reloadGaps() {
+        let own = events.filter(\.isLocal)
+        guard (deviceFilter ?? "").isEmpty, let first = own.first?.start, let last = own.map(\.end).max() else {
+            gaps = []
+            return
+        }
+        let interval = dayInterval
+        gaps = (try? store.gaps(from: max(first, interval.start), to: min(last, interval.end), atLeast: 300)) ?? []
+    }
+
+    private func reloadWeek() {
+        guard goals.contains(where: { $0.period == .week }),
+              let week = Calendar.current.dateInterval(of: .weekOfYear, for: day) else {
+            weekSeconds = [:]
+            return
+        }
+        let soFar = DateInterval(start: week.start, end: dayInterval.end)
+        weekSeconds = Dictionary(uniqueKeysWithValues: Analyzer.summarize(events(in: soFar), in: soFar, tagger: tagger)
+            .byTag.map { ($0.id, $0.seconds) })
+    }
+
+    /// Time spent towards a goal, on the selected day or in its week.
+    func spent(on goal: Goal) -> TimeInterval {
+        goal.period == .week ? weekSeconds[goal.tagID] ?? 0
+                             : summary.byTag.first { $0.tag?.id == goal.tagID }?.seconds ?? 0
     }
 
     private var streaksKey = ""
@@ -428,7 +558,7 @@ final class AppModel: ObservableObject {
         let range = DateInterval(start: from, end: day)
         let days = Analyzer.report(events(in: range), in: range, tagger: tagger).days
         var result: [Int64: Int] = [:]
-        for goal in goals {
+        for goal in goals where goal.period == .day {
             guard let id = goal.id, let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: day) else { continue }
             result[id] = Analyzer.streak(for: goal, days: days, today: yesterday)
         }
@@ -437,6 +567,7 @@ final class AppModel: ObservableObject {
 
     /// Days in a row the goal has been met, counting today once it is met.
     func streak(for goal: Goal) -> Int {
+        guard goal.period == .day else { return 0 }
         let before = streaks[goal.id ?? 0] ?? 0
         let spent = summary.byTag.first { $0.tag?.id == goal.tagID }?.seconds ?? 0
         // "At most" is only settled when the day is over.
@@ -457,18 +588,24 @@ final class AppModel: ObservableObject {
 
     /// From now until stopped (or for `minutes`), everything counts as `tag`.
     func startSession(_ tag: Tag, minutes: Int?) {
-        guard let id = tag.id, !isDemo else { return }
+        guard let id = tag.id else { return }
+        dropSlip()
         _ = try? store.startSession(tagID: id, targetMinutes: minutes)
         sessionNotice = nil
         watcher.splitNow()
-        if minutes != nil || pausesSessionsWhenAway { Notifier.prepare() }
+        if !isDemo, minutes != nil || pausesSessionsWhenAway { Notifier.prepare() }
         changed()
         runSessionTimer()
     }
 
+    /// A session of a few seconds was a click on the wrong tag.
+    private func dropSlip() {
+        if let running, let id = running.id, running.duration(at: Date()) < 10 { try? store.deleteSession(id: id) }
+    }
+
     func stopSession(at end: Date = Date()) {
-        guard let ended = try? store.endSession(at: end) else { return }
-        _ = ended
+        dropSlip()
+        _ = try? store.endSession(at: end)
         sessionNotice = nil
         watcher.splitNow()
         changed()
@@ -479,6 +616,7 @@ final class AppModel: ObservableObject {
     /// taken out of the running session; a very long one, or a Mac put to
     /// sleep, means the session was forgotten and ends where the user left.
     private func cameBack(left: Date, back: Date, asleep: TimeInterval) {
+        ask(left: left, back: back)
         guard pausesSessionsWhenAway, !isDemo, let session = running, let id = session.id else { return }
         let left = max(left, session.start)
         let action = AbsenceRule.action(away: back.timeIntervalSince(left), asleep: asleep)
@@ -505,11 +643,11 @@ final class AppModel: ObservableObject {
         guard let notice = sessionNotice else { return }
         sessionNotice = nil
         if let resumed = notice.resumed {
-            try? store.joinSessions(notice.session, resumed)
+            _ = try? store.joinSessions(notice.session, resumed)
         } else if let session = sessions.first(where: { $0.id == notice.session && $0.device.isEmpty }) {
             // A timed session whose time is up by now ended when it was due.
             let due = session.target.map { session.start.addingTimeInterval($0) }
-            try? store.setSessionEnd(id: notice.session, to: due.flatMap { $0 <= Date() ? $0 : nil })
+            _ = try? store.setSessionEnd(id: notice.session, to: due.flatMap { $0 <= Date() ? $0 : nil })
         }
         watcher.splitNow()
         changed()
@@ -518,10 +656,15 @@ final class AppModel: ObservableObject {
 
     func deleteSession(_ session: FocusSession) {
         guard let id = session.id else { return }
-        try? store.deleteSession(id: id)
         if sessionNotice?.session == id || sessionNotice?.resumed == id { sessionNotice = nil }
+        change(L("Delete Session"), note: L("Session deleted")) { try store.deleteSession(id: id) }
         if session.isRunning { watcher.splitNow() }
-        changed()
+        runSessionTimer()
+    }
+
+    /// After a change that may have touched the running session.
+    func sessionsChanged() {
+        watcher.splitNow()
         runSessionTimer()
     }
 
@@ -553,6 +696,67 @@ final class AppModel: ObservableObject {
         sessionTimer = timer
     }
 
+    // MARK: Changes
+
+    /// Makes a change that can be taken back. `note` is shown for a moment
+    /// with a button that does so.
+    @discardableResult
+    func change(_ name: String, note: String? = nil, _ work: () throws -> Void) -> Bool {
+        do {
+            guard let made = try store.recordingChange(work) else { return false }
+            undoStack.append(Change(name: name, change: made))
+            // From here on undo is about this change, not about what was
+            // typed in some field before it.
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            if undoStack.count > 50 { undoStack.removeFirst() }
+            redoStack = []
+            changed()
+            if let note { show(Toast(text: note, action: L("Undo")) { [weak self] in self?.undo() }) }
+            return true
+        } catch {
+            changed()
+            show(Toast(text: String(format: L("That did not work: %@"), error.localizedDescription)))
+            return false
+        }
+    }
+
+    func undo() {
+        guard let last = undoStack.popLast() else { return }
+        takeBack(last) { redoStack.append($0) }
+    }
+
+    func redo() {
+        guard let last = redoStack.popLast() else { return }
+        takeBack(last) { undoStack.append($0) }
+    }
+
+    private func takeBack(_ last: Change, keep: (Change) -> Void) {
+        toast = nil
+        do {
+            if let opposite = try store.revert(last.change) { keep(Change(name: last.name, change: opposite)) }
+        } catch {
+            show(Toast(text: String(format: L("That did not work: %@"), error.localizedDescription)))
+        }
+        changed()
+        sessionsChanged()
+        // A page may be showing something that is gone again.
+        selectedIDs = selectedIDs.filter { id in events.contains { $0.id == id } }
+    }
+
+    /// Changes made before the database was replaced no longer apply.
+    func forgetChanges() {
+        undoStack = []
+        redoStack = []
+    }
+
+    func show(_ toast: Toast) {
+        toastTimer?.cancel()
+        self.toast = toast
+        let work = DispatchWorkItem { [weak self] in self?.toast = nil }
+        toastTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (toast.action == nil ? 4 : 8), execute: work)
+    }
+
     // MARK: Derived data
     //
     // The outline, the sessions and the lanes are worked out from the day's
@@ -572,19 +776,74 @@ final class AppModel: ObservableObject {
         remembered("dayReport") { Analyzer.report(events, in: dayInterval, tagger: tagger, projects: projects) }
     }
 
+    /// A second Mac for the demo, which arrives the way a real one does.
+    private func addDemoMac() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trace-demo-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let evening = Calendar.current.startOfDay(for: Date()).addingTimeInterval(21 * 3600)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+              let other = try? EventStore() else { return }
+        try? other.insert(DemoData.otherMac(now: evening))
+        _ = try? SyncEngine(store: other, folder: folder, deviceID: "demo-mini", deviceName: "Mac mini").sync(now: evening)
+        _ = try? SyncEngine(store: store, folder: folder, deviceID: "demo", deviceName: deviceName).sync(now: evening)
+    }
+
     /// The day's events that pass the search text and tag filter.
     var filteredEvents: [ActivityEvent] {
         remembered("events") { events.filter(passesFilter) }
     }
 
-    /// The filtered events grouped into sessions.
-    var filteredBlocks: [Block] {
-        remembered("blocks") { Analyzer.blocks(filteredEvents, in: dayInterval, tagger: tagger) }
+    private func key(_ interval: DateInterval) -> String {
+        "\(interval.start.timeIntervalSince1970)-\(interval.duration)"
+    }
+
+    /// The filtered events of the stretch picked, as stretches of one tag.
+    var scopedBlocks: [Block] {
+        let scope = scope
+        return remembered("blocks-" + key(scope)) { Analyzer.blocks(filteredEvents, in: scope, tagger: tagger) }
+    }
+
+    /// Totals of the stretch picked, whatever the search and tag filter.
+    var scopedSummary: DaySummary {
+        guard let selection else { return summary }
+        return remembered("summary-" + key(selection)) { Analyzer.summarize(events, in: selection, tagger: tagger) }
+    }
+
+    var scopedFocus: FocusSummary {
+        guard let selection else { return focus }
+        return remembered("focus-" + key(selection)) { Analyzer.focus(events, in: selection, tagger: tagger) }
     }
 
     func tree(_ mode: TreeMode, in interval: DateInterval) -> [TreeNode] {
-        remembered("tree-\(mode)-\(interval.start.timeIntervalSince1970)-\(interval.duration)") {
+        remembered("tree-\(mode)-" + key(interval)) {
             Analyzer.tree(filteredEvents, in: interval, tagger: tagger, mode: mode, projects: projects)
+        }
+    }
+
+    /// The stretch picked as single stays, with what ran at the same time.
+    var moments: [Moment] {
+        let scope = scope
+        return remembered("moments-" + key(scope)) { Analyzer.moments(filteredEvents, background: background, in: scope) }
+    }
+
+    /// The same for the whole day, whatever is searched for.
+    var dayMoments: [Moment] {
+        remembered("dayMoments") { Analyzer.moments(events, background: background, in: dayInterval) }
+    }
+
+    /// The apps in front on each Mac, this one first.
+    var deviceRuns: [(device: String, runs: [AppRun])] {
+        remembered("deviceRuns") {
+            Dictionary(grouping: events, by: \.device).sorted { $0.key < $1.key }.map { device, own in
+                (device, Analyzer.appRuns(own, in: dayInterval, tagger: tagger))
+            }
+        }
+    }
+
+    /// The apps used one after another, whatever the search and tag filter.
+    func appRuns(in interval: DateInterval) -> [AppRun] {
+        remembered("apps-" + key(interval)) {
+            Analyzer.appRuns(events, in: interval, tagger: tagger, maxGap: interval == dayInterval ? 30 : 5)
         }
     }
 
@@ -596,7 +855,7 @@ final class AppModel: ObservableObject {
     }
 
     private func reloadIfToday() {
-        if isToday { reload() }
+        if isToday { reload() } else { checkGoals() }
     }
 
     /// Moves on to the new day at midnight if today was being shown, so
@@ -614,15 +873,45 @@ final class AppModel: ObservableObject {
         reloadIfToday()
     }
 
-    private func changed() {
+    func changed() {
         revision += 1
         reload()
     }
 
-    func events(in range: DateInterval) -> [ActivityEvent] {
-        let all = (try? store.events(from: range.start, to: range.end)) ?? []
-        guard let deviceFilter else { return all }
-        return all.filter { $0.device == deviceFilter }
+    func events(in range: DateInterval) -> [ActivityEvent] { reader(range) }
+
+    /// Every stay on any day that the search text is found in, newest day first.
+    func searchAllDays() async -> [(day: Date, moments: [Moment])] {
+        let store = store, device = deviceFilter, text = query
+        let (tag, kind, tagger) = (tagFilter, timelineKind, tagger)
+        let found = await Task.detached(priority: .userInitiated) {
+            let events = ((try? store.search(text, device: device)) ?? []).reversed()
+            return Dictionary(grouping: events) { Calendar.current.startOfDay(for: $0.start) }
+                .map { day, events in
+                    // A stay past midnight belongs to the day it began.
+                    (day: day, moments: Analyzer.moments(Array(events), in: DateInterval(start: day, duration: 2 * 86_400)))
+                }
+                .sorted { $0.day > $1.day }
+        }.value
+        return found.compactMap { day, moments in
+            let kept = moments.filter { kind.includes($0) && (tag == nil || (tagger.primary(for: $0.main)?.id ?? 0) == tag) }
+            return kept.isEmpty ? nil : (day, kept)
+        }
+    }
+
+    /// Reads the records of the Macs being shown; can be used on any thread.
+    var reader: @Sendable (DateInterval) -> [ActivityEvent] {
+        let store = store, deviceFilter = deviceFilter, away = L("Away from the Mac")
+        return { range in
+            let all = ((try? store.events(from: range.start, to: range.end)) ?? []).map { event -> ActivityEvent in
+                guard event.isOffline else { return event }
+                var event = event
+                event.appName = away
+                return event
+            }
+            guard let deviceFilter else { return all }
+            return all.filter { $0.device == deviceFilter }
+        }
     }
 
     /// Name of the Mac an event was recorded on.
@@ -653,43 +942,41 @@ final class AppModel: ObservableObject {
     // MARK: Navigation
 
     /// A new drill-down should never inherit an unrelated filter or selection.
-    func openDayTimeline(_ mode: TimelineMode, during interval: DateInterval? = nil) {
+    func openDay(_ mode: DayMode = .summary, during interval: DateInterval? = nil) {
         query = ""
         activityFilter = nil
         tagFilter = nil
         selection = interval
-        selectedBlock = nil
-        selectedEventID = nil
-        timelineMode = mode
-        pane = .timeline
+        selectedIDs = []
+        dayMode = mode
+        pane = .day
     }
 
-    func showRecords(block: Date? = nil, event: Int64? = nil, search: String = "", filter: ActivityFilter? = nil) {
-        openDayTimeline(.records)
-        query = search
+    /// Opens the records of the day at one of them.
+    func showRecord(_ id: Int64, on date: Date? = nil) {
+        if let date, !dayInterval.contains(date) { day = Calendar.current.startOfDay(for: date) }
+        openDay(.records)
+        selectedIDs = [id]
+    }
+
+    /// Opens the records behind a figure.
+    func showRecords(filter: ActivityFilter) {
+        let selection = selection
+        openDay(.records, during: selection)
         activityFilter = filter
-        selectedBlock = block
-        if let event {
-            selectedEventID = event
-        } else if let block {
-            selectedEventID = filteredBlocks.first { $0.start == block }?.events.first?.id
-        } else if filter != nil || !search.isEmpty {
-            selectedEventID = filteredEvents.last(where: { $0.duration > 0 })?.id
-        }
     }
 
-    /// Opens the timeline narrowed to one tag (0 for untagged); asking for
-    /// the tag that is already showing clears the filter.
-    func showTag(_ id: Int64) {
-        if pane == .timeline, tagFilter == id {
-            tagFilter = nil
-            return
-        }
-        if pane != .timeline || activityFilter != nil {
-            openDayTimeline(.byTag)
-        }
-        tagFilter = id
-        if timelineMode == .gantt { timelineMode = .byTag }
+    /// Opens the page of one tag.
+    func showTagPage(_ id: Int64?) {
+        tagSection = .tags
+        openTag = id
+        pane = .tags
+    }
+
+    /// Opens what no rule caught this week.
+    func showUntagged() {
+        ruleSection = .untagged
+        pane = .rules
     }
 
     func showReport(_ period: ReportPeriod) {
@@ -698,130 +985,26 @@ final class AppModel: ObservableObject {
         pane = .reports
     }
 
-    // MARK: Tags and rules
-
-    func setTag(_ tag: Tag, enabled: Bool) {
-        guard let id = tag.id else { return }
-        try? store.setTagEnabled(id: id, enabled: enabled)
-        changed()
-    }
-
-    func addTag(name: String, colorIndex: Int, field: RuleField, op: RuleOp, value: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        _ = try? store.addTag(name: trimmed, colorIndex: colorIndex, rule: (field, op, value))
-        changed()
-    }
-
-    /// A new tag carried by these apps and sites.
-    func addTag(name: String, colorIndex: Int, apps: Set<String>, sites: Set<String>) {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, let id = try? store.addTag(name: trimmed, colorIndex: colorIndex).id else { return }
-        try? store.setSources(tagID: id, apps: apps, sites: sites)
-        changed()
-    }
-
-    /// Names a tag in the language shown, or in `language`.
-    func renameTag(_ tag: Tag, to name: String, language: String = L10n.code) {
-        guard let id = tag.id else { return }
-        try? store.renameTag(id: id, to: name, language: language,
-                             presetName: tag.isPreset ? L10n.translate(tag.name, to: language) : nil)
-        changed()
-    }
-
-    func setSources(for tag: Tag, apps: Set<String>, sites: Set<String>) {
-        guard let id = tag.id else { return }
-        try? store.setSources(tagID: id, apps: apps, sites: sites)
-        changed()
-    }
-
-    /// Counts what was done on this Mac in `period` as `tag`, after the fact.
-    func tagPeriod(_ period: DateInterval, as tag: Tag) {
-        let end = min(period.end, Date())
-        guard let id = tag.id, !isDemo, period.start < end else { return }
-        _ = try? store.addSession(tagID: id, from: period.start, to: end)
-        sessionNotice = nil
-        watcher.splitNow()
-        changed()
-        runSessionTimer()
-    }
-
-    func deleteTag(_ tag: Tag) {
-        guard let id = tag.id else { return }
-        try? store.deleteTag(id: id)
-        changed()
-    }
-
-    func setRole(_ role: TagRole, for tag: Tag) {
-        guard let id = tag.id else { return }
-        try? store.setTagRole(id: id, role: role)
-        changed()
-    }
-
-    func setGoal(for tag: Tag, kind: Goal.Kind, minutes: Int) {
-        guard let id = tag.id else { return }
-        try? store.setGoal(tagID: id, kind: kind, minutes: minutes)
-        changed()
-    }
-
-    func removeGoal(for tag: Tag) {
-        guard let id = tag.id else { return }
-        try? store.removeGoal(tagID: id)
-        changed()
-    }
-
-    func addRule(to tag: Tag, field: RuleField, op: RuleOp, value: String) {
-        guard let id = tag.id else { return }
-        _ = try? store.addRule(tagID: id, field: field, op: op, value: value)
-        changed()
-    }
-
-    func deleteRule(_ rule: Rule) {
-        guard let id = rule.id else { return }
-        try? store.deleteRule(id: id)
-        changed()
-    }
-
-    func moveTag(_ tag: Tag, by delta: Int) {
-        guard let id = tag.id else { return }
-        try? store.moveTag(id: id, by: delta)
-        changed()
-    }
-
-    /// Puts `tag` on one record by hand.
-    func addTag(_ tag: Tag, to event: ActivityEvent) {
-        guard let eventID = event.id, let tagID = tag.id else { return }
-        try? store.setManualTag(eventID: eventID, tagID: tagID)
-        changed()
-    }
-
-    /// Takes `tag` off one record: a hand-added tag is forgotten, an
-    /// automatic one is hidden for this record only.
-    func removeTag(_ tag: Tag, from event: ActivityEvent) {
-        guard let eventID = event.id, let tagID = tag.id else { return }
-        if tagger.isManual(tag, for: event) {
-            try? store.clearManualTag(eventID: eventID, tagID: tagID)
-        } else {
-            try? store.setManualTag(eventID: eventID, tagID: tagID, removed: true)
-        }
-        changed()
-    }
-
-    func deleteEvent(_ event: ActivityEvent) {
-        guard let id = event.id else { return }
-        try? store.deleteEvent(id: id)
-        if selectedEventID == id { selectedEventID = nil }
-        reload()
-    }
-
     // MARK: Reports and export
 
     func report(for range: DateInterval) -> RangeReport {
         Analyzer.report(events(in: range), in: range, tagger: tagger, projects: projects)
     }
 
+    /// The part of `previous` that `range` can fairly be compared with; empty
+    /// when Trace was not in use yet for all of it.
+    func comparable(_ previous: DateInterval, with range: DateInterval) -> DateInterval {
+        guard let first = (try? store.firstRecord()) ?? nil, first < previous.start + 86_400 else {
+            return DateInterval(start: previous.start, duration: 0)
+        }
+        return Analyzer.comparable(previous, with: range, now: Date())
+    }
+
+    /// `previous` in whole; a period still running is compared with the same
+    /// stretch of it.
     func review(for range: DateInterval, previous: DateInterval) -> PeriodReview {
-        Analyzer.review(events(in: range), in: range, previous: events(in: previous), in: previous,
+        let previous = comparable(previous, with: range)
+        return Analyzer.review(events(in: range), in: range, previous: events(in: previous), in: previous,
                         tagger: tagger, projects: projects)
     }
 
@@ -841,7 +1024,8 @@ final class AppModel: ObservableObject {
 
     func eraseAllRecords() {
         try? store.deleteAllEvents()
-        reload()
+        forgetChanges()
+        changed()
     }
 
     // MARK: Sync
@@ -907,7 +1091,12 @@ final class AppModel: ObservableObject {
                     self.lastSync = Date()
                     self.syncError = nil
                     self.devices = (try? store.devices()) ?? []
-                    if result.appliedTagging { self.revision += 1 }
+                    if result.appliedTagging {
+                        self.revision += 1
+                        // Tags from the other Mac have replaced the ones that
+                        // earlier changes were about.
+                        self.forgetChanges()
+                    }
                     if result.importedDays > 0 { self.calendarEpoch += 1 }
                     if result.importedDays > 0 || result.appliedTagging { self.reload() }
                 case .failure(let error):
@@ -1065,7 +1254,7 @@ final class AppModel: ObservableObject {
         let start = Calendar.current.startOfDay(for: interval.start)
         guard start <= Calendar.current.startOfDay(for: Date()) else { return }
         if day != start { day = start }
-        openDayTimeline(.gantt, during: interval)
+        openDay(during: interval)
     }
 
     private func watchCalendar() {
@@ -1127,6 +1316,35 @@ final class AppModel: ObservableObject {
         guard let databaseURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([databaseURL])
     }
+}
+
+/// A change the user made, under the name the Edit menu gives it.
+struct Change {
+    let name: String
+    let change: StoreChange
+}
+
+/// A short note at the foot of the window.
+struct Toast: Identifiable {
+    let id = UUID()
+    var text: String
+    var action: String?
+    var perform: () -> Void = {}
+}
+
+/// A rule on its way to being saved.
+struct RuleDraft: Identifiable {
+    let id = UUID()
+    /// The rule being changed; nil for a new one.
+    var ruleID: Int64?
+    var tagID: Int64?
+    var conditions = [RuleCondition(field: .app, op: .contains, value: "")]
+}
+
+/// What is known about newer versions.
+enum UpdateState: Equatable {
+    case unknown, checking, current, failed
+    case available(version: String, page: URL)
 }
 
 /// What Trace did to a session because the user was away.

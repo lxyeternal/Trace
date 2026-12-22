@@ -5,17 +5,11 @@ import TraceCore
 struct MenuBarView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var watcher: ActivityWatcher
-    @Environment(\.openWindow) private var openWindow
-    /// The list of tags to start a session with is unfolded.
-    @State private var picking: Bool
-    @State private var minutes: Int?
+    /// Puts the panel away.
+    var close: () -> Void = {}
     @State private var height: CGFloat = 0
     @State private var todaySummary = DaySummary()
     @State private var todayBlocks: [Block] = []
-
-    init(startsPicking: Bool = false) {
-        _picking = State(initialValue: startsPicking)
-    }
 
     private var state: (title: String, color: Color) {
         if watcher.isPaused { return (L("Paused"), Palette.color(3)) }
@@ -48,31 +42,29 @@ struct MenuBarView: View {
         let summary = model.isToday ? model.summary : todaySummary
         let blocks = model.isToday ? model.blocks : todayBlocks
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
-                    BrandMark(size: 20)
-                    Text("Trace").font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    Circle().fill(state.color).frame(width: 6, height: 6)
-                    Text(state.title).font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(L("Tracked today")).font(TypeScale.caption).foregroundStyle(.secondary)
-                    Text(Fmt.duration(summary.total)).font(TypeScale.display(32)).tracking(-0.6)
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(L("Tracked today")).fontWeight(.semibold)
+                        Spacer()
+                        Circle().fill(state.color).frame(width: 7, height: 7)
+                        Text(state.title).font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Text(Fmt.duration(summary.total)).font(TypeScale.display(30)).tracking(-0.5)
                 }
                 if summary.total > 0 {
-                    DayTrace(scale: DayScale(day: Calendar.current.startOfDay(for: Date()), first: summary.first, last: summary.last),
-                             blocks: blocks, now: Date(), height: 18, onSelect: { block in
+                    DayRibbon(scale: DayScale(day: Calendar.current.startOfDay(for: Date()), first: summary.first, last: summary.last),
+                              blocks: blocks, now: model.latest, height: 16, onSelect: { block in
                         if !model.isToday { model.goToToday() }
-                        model.showRecords(block: block.start)
+                        model.openDay(during: DateInterval(start: block.start, end: block.end))
                         openTrace()
                     })
                         .padding(.top, 4)
-                    VStack(spacing: 5) {
+                    VStack(spacing: 0) {
                         ForEach(summary.byTag.prefix(3)) { total in
                             Button {
                                 if !model.isToday { model.goToToday() }
-                                model.openDayTimeline(.byTag)
+                                model.openDay()
                                 model.tagFilter = total.id
                                 openTrace()
                             } label: {
@@ -82,18 +74,38 @@ struct MenuBarView: View {
                                     Spacer()
                                     Text(Fmt.duration(total.seconds)).foregroundStyle(.secondary)
                                 }
-                                .padding(.hv(5, 2))
                             }
-                            .buttonStyle(RowFeedback())
-                            .help(L("Show this tag in the timeline"))
+                            .buttonStyle(MenuRowStyle())
+                            .help(L("Show this tag in Trace"))
                         }
                     }
+                    .padding(.horizontal, -Self.inset)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
+            .padding(.horizontal, Self.inset)
+            .padding(.top, 11)
+            .padding(.bottom, summary.total > 0 ? 5 : 10)
 
+            if let away = model.awayQuestion {
+                separator
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L("What did you do?")).fontWeight(.medium)
+                        Text("\(Fmt.time(away.start)) – \(Fmt.time(away.end)) · \(Fmt.duration(away.duration))")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button(L("Write it down")) {
+                        if !model.isToday { model.goToToday() }
+                        model.openLog()
+                        openTrace()
+                    }
+                    .controlSize(.small)
+                    Button { model.awayQuestion = nil } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L("Dismiss"))
+                }
+                .padding(.horizontal, Self.inset).padding(.vertical, 8)
+            }
             separator
             sectionTitle(L("Current activity"))
             VStack(alignment: .leading, spacing: 1) {
@@ -111,12 +123,9 @@ struct MenuBarView: View {
                          : watcher.isIdle ? L("Away from the keyboard and mouse")
                          : watcher.isSelfInFront ? L("Trace itself is in front") : L("Nothing in front right now"))
                         .fontWeight(.medium)
-                    if !watcher.isPaused, !watcher.isIdle, watcher.isSelfInFront {
-                        Text(L("Trace does not record its own window")).font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, Self.inset)
             .padding(.bottom, 8)
 
             if !watcher.isPaused, !alongside.isEmpty {
@@ -132,23 +141,15 @@ struct MenuBarView: View {
                         .font(.system(size: 12))
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, Self.inset)
                 .padding(.bottom, 8)
             }
 
             separator
+            PanelTags().padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 9)
+
+            separator
             VStack(spacing: 0) {
-                if model.running != nil {
-                    RunningSessionPill(plain: true).padding(.horizontal, 14).padding(.vertical, 5)
-                } else {
-                    // Unfolds in place: a menu on top of this panel would close
-                    // each time the panel redraws, which it does every two seconds.
-                    Button { picking.toggle() } label: {
-                        MenuRowLabel(title: L("Start a session…"), symbol: "timer", showsChevron: true, isOpen: picking)
-                    }
-                    .buttonStyle(MenuRowStyle())
-                    if picking { sessionPicker }
-                }
                 Button {
                     if watcher.isPaused { watcher.isPaused = false } else { watcher.pause(for: 15 * 60) }
                 } label: {
@@ -160,19 +161,21 @@ struct MenuBarView: View {
                 }
                 .buttonStyle(MenuRowStyle())
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
 
             separator
             VStack(spacing: 0) {
-                SettingsLink { MenuRowLabel(title: L("Settings…"), symbol: "gearshape") }
+                Button {
+                    close()
+                    AppDelegate.shared?.showSettings()
+                } label: { MenuRowLabel(title: L("Settings…"), symbol: "gearshape") }
                     .buttonStyle(MenuRowStyle())
                 Button { NSApp.terminate(nil) } label: { MenuRowLabel(title: L("Quit Trace"), symbol: "power") }
                     .buttonStyle(MenuRowStyle())
             }
-            .padding(.top, 4)
-            .padding(.bottom, 5)
+            .padding(.vertical, 5)
         }
-        .frame(width: 320)
+        .frame(width: 300)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { geo in
             Color.clear.preference(key: PanelHeightKey.self, value: geo.size.height)
@@ -180,7 +183,11 @@ struct MenuBarView: View {
         .onPreferenceChange(PanelHeightKey.self) { height = $0 }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(PanelSizer(height: height))
-        .background(MaterialBackground(material: .menu).ignoresSafeArea())
+        // The fine line around a menu.
+        .overlay {
+            RoundedRectangle(cornerRadius: MenuBarController.radius).strokeBorder(.primary.opacity(0.14), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
         .font(.system(size: 13))
         .monospacedDigit()
         .task(id: model.day) {
@@ -199,68 +206,123 @@ struct MenuBarView: View {
     }
 
     private func openTrace() {
-        AppDelegate.shared?.openMain = { openWindow(id: "main") }
+        close()
         AppDelegate.shared?.showMain()
     }
 
-    /// How long, then which tag: a click on a tag starts the session.
-    private var sessionPicker: some View {
-        let tags = model.tags.filter(\.enabled)
-        let lengths: [Int?] = [nil, 25, 50, 60, 120]
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                ForEach(lengths, id: \.self) { length in
-                    let isOn = length == minutes
-                    Button { minutes = length } label: {
-                        Text(length.map { Fmt.duration(TimeInterval($0 * 60)) } ?? L("Until I stop"))
-                            .font(.system(size: 11, weight: isOn ? .semibold : .regular))
-                            .lineLimit(1)
-                            .padding(.horizontal, 7)
-                            .frame(height: 22)
-                            .frame(maxWidth: length == nil ? .infinity : nil)
-                            .background(.primary.opacity(isOn ? 0.14 : 0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(tags) { tag in
-                        Button {
-                            model.startSession(tag, minutes: minutes)
-                            picking = false
-                        } label: {
-                            HStack(spacing: 8) {
-                                Swatch(tag, size: 8, round: true)
-                                Text(tag.displayName).lineLimit(1)
-                                Spacer(minLength: 8)
-                                Image(systemName: "play.fill").font(.system(size: 8)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(MenuRowStyle())
-                    }
-                }
-            }
-            .frame(height: min(CGFloat(tags.count) * 24, 216))
-        }
-        .padding(.bottom, 4)
-    }
+    /// Where text starts, from either side.
+    fileprivate static let inset: CGFloat = 14
 
     private var separator: some View {
-        Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).padding(.horizontal, 14)
+        Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).padding(.horizontal, Self.inset)
     }
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, Self.inset)
             .padding(.top, 8)
             .padding(.bottom, 5)
+    }
+}
+
+/// What the time counts as, one click each, as the round switches of Control
+/// Center: "Automatic" leaves it to the rules.
+private struct PanelTags: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var minutes = 0
+
+    var body: some View {
+        let running = model.running
+        // What the rules make of the latest record.
+        let current = running == nil && model.isToday ? model.events.last.flatMap { model.tagger.primary(for: $0) } : nil
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(L("Tags")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if let running {
+                    let spent = running.duration(at: model.clock)
+                    Text(Fmt.clock(running.target.map { $0 - spent } ?? spent)).font(.system(size: 13, weight: .semibold))
+                    Button { model.stopSession() } label: {
+                        Image(systemName: "stop.fill").font(.system(size: 10))
+                            .frame(width: 22, height: 22).background(.primary.opacity(0.1), in: Circle()).contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Stop Session"))
+                    .accessibilityLabel(L("Stop Session"))
+                } else {
+                    // All in sight: a menu here would close each time the panel is drawn anew.
+                    Picker(L("For how long"), selection: $minutes) {
+                        Image(systemName: "infinity").accessibilityLabel(L("Until I stop")).help(L("Until I stop")).tag(0)
+                        ForEach([25, 50, 60, 120], id: \.self) { Text(Fmt.duration(TimeInterval($0 * 60))).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help(L("For how long"))
+                }
+            }
+            .frame(height: 22)
+            .padding(.horizontal, 4)
+            choice(current.map { L("Automatic") + " · " + $0.displayName } ?? L("Automatic"), symbol: "wand.and.stars",
+                   color: Theme.accent, isOn: running == nil) { if running != nil { model.stopSession() } }
+                .help(L("Tags follow the rules"))
+            EvenRows(spacing: 6, minColumns: 2) {
+                ForEach(model.tags.filter(\.enabled)) { tag in
+                    let isOn = running?.tagID == tag.id
+                    choice(tag.displayName, symbol: nil, color: Palette.color(tag), isOn: isOn) {
+                        if isOn { model.stopSession() } else { model.startSession(tag, minutes: minutes == 0 ? nil : minutes) }
+                    }
+                    .help(isOn ? L("Stop Session") : String(format: L("Start %@"), tag.displayName))
+                }
+            }
+        }
+    }
+
+    private func choice(_ title: String, symbol: String?, color: Color, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                ZStack {
+                    Circle().fill(isOn ? color : color.opacity(0.2))
+                    if let symbol {
+                        Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(isOn ? .white : color)
+                    } else if isOn {
+                        Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                    } else {
+                        Circle().fill(color).frame(width: 8, height: 8)
+                    }
+                }
+                .frame(width: 20, height: 20)
+                Text(title).fontWeight(isOn ? .semibold : .regular).lineLimit(1)
+            }
+        }
+        .buttonStyle(ChoiceStyle(tint: isOn ? color : nil))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+private struct ChoiceStyle: ButtonStyle {
+    let tint: Color?
+
+    func makeBody(configuration: Configuration) -> some View { Tile(configuration: configuration, tint: tint) }
+
+    private struct Tile: View {
+        let configuration: Configuration
+        let tint: Color?
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            configuration.label
+                .padding(.leading, 6).padding(.trailing, 9)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .background(tint.map { $0.opacity(0.2) } ?? .primary.opacity(0.05), in: shape)
+                .background(.primary.opacity(configuration.isPressed ? 0.12 : (hovering ? 0.06 : 0)), in: shape)
+                .contentShape(shape)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -268,18 +330,12 @@ struct MenuBarView: View {
 private struct MenuRowLabel: View {
     let title: String
     let symbol: String
-    var showsChevron = false
-    var isOpen = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
             Text(title)
             Spacer(minLength: 12)
-            if showsChevron {
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
-            }
         }
     }
 }
@@ -296,12 +352,12 @@ private struct MenuRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .padding(.horizontal, 8)
+                .padding(.horizontal, MenuBarView.inset - 5)
                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
                 .background(.primary.opacity(configuration.isPressed ? 0.16 : (hovering ? 0.09 : 0)),
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(Rectangle())
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 5)
                 .onHover { hovering = $0 }
         }
     }

@@ -12,66 +12,68 @@ extension TagRole {
 }
 
 extension Goal {
-    /// "at least 4h", "at most 1h".
+    /// "at least 4h", "at most 1h", "at least 10h a week".
     var summary: String {
-        String(format: kind == .atLeast ? L("at least %@") : L("at most %@"), Fmt.duration(seconds))
+        let amount = period == .week ? String(format: L("%@ a week"), Fmt.duration(seconds)) : Fmt.duration(seconds)
+        return String(format: kind == .atLeast ? L("at least %@") : L("at most %@"), amount)
     }
 }
 
 // MARK: Goals
 
-/// Daily goals as progress rings, with the day's streak.
+/// Goals of the day and the week as progress rings, with the day's streak.
 struct GoalsCard: View {
     @EnvironmentObject private var model: AppModel
-    /// On a card of its own, or flat on the page.
-    var raised = true
+    /// As tall as the card beside it, each goal a tile with its ring on top.
+    var fills = false
     @State private var editing: Tag?
     @State private var adding = false
 
+    private var goals: [(goal: Goal, tag: Tag)] {
+        model.goals.compactMap { goal in model.tags.first { $0.id == goal.tagID }.map { (goal, $0) } }
+    }
+
     var body: some View {
-        if raised {
-            Card(padding: .hv(20, 16)) { content }
-        } else {
-            content
+        let goals = goals
+        Card(padding: fills ? .hv(22, 20) : .hv(18, 16)) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Text(L("Goals")).font(TypeScale.heading)
+                    Spacer(minLength: 0)
+                    if !(fills && goals.isEmpty) { addButton(goals.isEmpty ? L("Set a goal") : L("Add goal")).buttonStyle(.trLink) }
+                }
+                if !goals.isEmpty {
+                    EvenRows(spacing: 10, fills: fills) {
+                        ForEach(goals, id: \.goal) { goal, tag in tile(goal, tag) }
+                    }
+                } else if fills {
+                    VStack(spacing: 14) {
+                        Image(systemName: "target").font(.system(size: 34, weight: .light)).foregroundStyle(Theme.muted)
+                        addButton(L("Set a goal")).buttonStyle(.trBordered)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil, alignment: .topLeading)
         }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text(L("Goals")).font(TypeScale.heading)
-                    .help(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
-                Spacer(minLength: 0)
-                Button(model.goals.isEmpty ? L("Set a daily goal") : L("Add goal")) { adding = true }
-                    .buttonStyle(TRButtonStyle(kind: raised ? (model.goals.isEmpty ? .prominent : .bordered) : .link,
-                                               height: raised ? 28 : 20))
-                    .popover(isPresented: $adding) {
-                        GoalEditor(tag: nil) { adding = false }.environmentObject(model)
-                    }
-            }
-            if !model.goals.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], alignment: .leading, spacing: 6) {
-                    ForEach(model.goals) { goal in
-                        if let tag = model.tags.first(where: { $0.id == goal.tagID }) {
-                            Button { editing = tag } label: {
-                                GoalRing(goal: goal, tag: tag)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.hv(6, 7))
-                            }
-                            .buttonStyle(RowFeedback())
-                            .popover(isPresented: Binding(get: { editing?.id == tag.id }, set: { if !$0 { editing = nil } })) {
-                                GoalEditor(tag: tag) { editing = nil }.environmentObject(model)
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text(L("A goal is a daily target for a tag, such as Study for at least 2 hours."))
-                    .font(TypeScale.caption).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private func addButton(_ title: String) -> some View {
+        Button(title) { adding = true }
+            .popover(isPresented: $adding) { GoalEditor(tag: nil) { adding = false }.environmentObject(model) }
+    }
+
+    private func tile(_ goal: Goal, _ tag: Tag) -> some View {
+        Button { editing = tag } label: {
+            GoalRing(goal: goal, tag: tag, upright: fills)
+                .padding(.hv(12, fills ? 14 : 9))
+                .frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil, alignment: fills ? .center : .leading)
+                .background(Theme.fill.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .buttonStyle(RowFeedback(radius: 12))
+        .popover(isPresented: Binding(get: { editing?.id == tag.id }, set: { if !$0 { editing = nil } })) {
+            GoalEditor(tag: tag) { editing = nil }.environmentObject(model)
+        }
     }
 }
 
@@ -79,42 +81,56 @@ private struct GoalRing: View {
     @EnvironmentObject private var model: AppModel
     let goal: Goal
     let tag: Tag
+    var upright = false
 
     var body: some View {
-        let spent = model.summary.byTag.first { $0.tag?.id == tag.id }?.seconds ?? 0
+        let spent = model.spent(on: goal)
         let fraction = min(spent / max(goal.seconds, 1), 1)
         let over = goal.kind == .atMost && spent > goal.seconds
         let done = goal.kind == .atLeast && spent >= goal.seconds
-        let color = over ? Palette.color(4) : Palette.color(tag)
+        let near = goal.alert(at: spent) == .nearLimit
+        let color = over ? Theme.warning : Palette.color(tag)
         let streak = model.streak(for: goal)
-        HStack(spacing: 10) {
+        let size: CGFloat = upright ? 72 : 40
+        let layout = upright ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
             ZStack {
-                Circle().stroke(Theme.fill, lineWidth: 6)
-                Circle().trim(from: 0, to: max(fraction, 0.002))
-                    .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                Circle().stroke(Palette.color(tag).opacity(0.16), lineWidth: size * 0.14)
+                Circle().trim(from: 0, to: fraction)
+                    .stroke(color, style: StrokeStyle(lineWidth: size * 0.14, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                if done {
-                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(color)
-                } else if over {
-                    Image(systemName: "exclamationmark").font(.system(size: 12, weight: .bold)).foregroundStyle(color)
+                if done || over {
+                    Image(systemName: done ? "checkmark" : "exclamationmark")
+                        .font(.system(size: size * 0.3, weight: .bold)).foregroundStyle(color)
                 } else {
-                    Text("\(Int((fraction * 100).rounded()))").font(.system(size: 11, weight: .bold))
+                    Text("\(Int((fraction * 100).rounded()))%").font(.system(size: max(10, size * 0.22), weight: .bold))
                 }
             }
-            .frame(width: 40, height: 40)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(tag.displayName).fontWeight(.semibold).lineLimit(1)
-                Text("\(Fmt.duration(spent)) / \(goal.summary)")
+            .frame(width: size, height: size)
+            VStack(alignment: upright ? .center : .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(tag.displayName).fontWeight(.semibold)
+                    if streak >= 2 {
+                        HStack(spacing: 2) {
+                            Image(systemName: "flame.fill").font(.system(size: 10))
+                            Text("\(streak)").font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.warning)
+                        .help(String(format: L("%d days in a row"), streak))
+                        .accessibilityElement()
+                        .accessibilityLabel(String(format: L("%d days in a row"), streak))
+                    }
+                }
+                Text(spent > 0 ? "\(Fmt.duration(spent)) / \(goal.summary)" : goal.summary)
                     .font(.system(size: 12))
-                    .foregroundStyle(over ? color : Theme.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if streak >= 2 {
-                    Text(String(format: L("%d days in a row"), streak))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
+                    .foregroundStyle(over ? Theme.warning : Theme.muted)
+                if near {
+                    Text(String(format: L("%@ left"), Fmt.duration(goal.seconds - spent)))
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.warning)
                 }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
         }
         .contentShape(Rectangle())
         .help(L("Click to change this goal"))
@@ -122,7 +138,7 @@ private struct GoalRing: View {
     }
 }
 
-/// Sets, changes or removes the daily goal of a tag.
+/// Sets, changes or removes the goal of a tag.
 struct GoalEditor: View {
     @EnvironmentObject private var model: AppModel
     /// The tag whose goal is edited, or nil to pick one.
@@ -131,6 +147,7 @@ struct GoalEditor: View {
 
     @State private var tagID: Int64?
     @State private var kind: Goal.Kind = .atLeast
+    @State private var period: Goal.Period = .day
     @State private var minutes = 120
 
     private var chosen: Tag? { tag ?? model.tags.first { $0.id == tagID } }
@@ -138,7 +155,7 @@ struct GoalEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("Daily goal")).font(.system(size: 14, weight: .semibold))
+            Text(L("Goal")).font(.system(size: 14, weight: .semibold))
             if tag == nil {
                 Picker(L("Tag"), selection: $tagID) {
                     ForEach(model.tags.filter(\.enabled)) { tag in Text(tag.displayName).tag(tag.id) }
@@ -149,7 +166,13 @@ struct GoalEditor: View {
                     Text(tag.displayName).fontWeight(.semibold)
                 }
             }
-            Picker(L("Each day"), selection: $kind) {
+            Picker(L("Period"), selection: $period) {
+                Text(L("Each day")).tag(Goal.Period.day)
+                Text(L("Each week")).tag(Goal.Period.week)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Picker(L("At least or at most"), selection: $kind) {
                 Text(L("At least")).tag(Goal.Kind.atLeast)
                 Text(L("At most")).tag(Goal.Kind.atMost)
             }
@@ -167,7 +190,7 @@ struct GoalEditor: View {
                 Spacer()
                 Button(L("Cancel"), action: done)
                 Button(L("Save")) {
-                    if let chosen { model.setGoal(for: chosen, kind: kind, minutes: minutes) }
+                    if let chosen { model.setGoal(for: chosen, kind: kind, minutes: minutes, period: period) }
                     done()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -188,6 +211,7 @@ struct GoalEditor: View {
     private func load() {
         guard let existing else { return }
         kind = existing.kind
+        period = existing.period
         minutes = existing.minutes
     }
 }
@@ -203,8 +227,9 @@ struct FocusCard: View {
         let scale = DayScale(day: model.day, first: model.summary.first, last: model.summary.last)
         let hours = Array(scale.hours.lowerBound..<scale.hours.upperBound)
         let peak = max(focus.switchesByHour.values.max() ?? 0, 1)
-        Shelf(title: L("Focus"), note: L("Deep work: 25 minutes or more of focus work in one go")) {
-            Well(padding: .hv(20, 16)) {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+            SectionTitle(title: L("How focused the day was"), note: L("Deep work: 25 minutes or more of focus work in one go"))
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 8) {
                     stat(L("Deep work"), Fmt.duration(focus.deepSeconds),

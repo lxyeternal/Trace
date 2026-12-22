@@ -1,70 +1,16 @@
+import AppKit
 import SwiftUI
 import TraceCore
 
-/// One chip per tag used that day; the chosen one narrows every timeline
-/// view to that tag.
-struct TagFilterBar: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                if let filter = model.activityFilter {
-                    Button { model.activityFilter = nil } label: {
-                        HStack(spacing: 6) {
-                            Text(filter.title).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .padding(.horizontal, 10).frame(height: 28)
-                        .foregroundStyle(Theme.accent)
-                        .background(Theme.soft, in: Capsule())
-                    }
-                    .buttonStyle(RowFeedback(radius: 14))
-                    .help(L("Clear"))
-                    Divider().frame(height: 18)
-                }
-                chip(label: L("All"), color: Theme.ink, isOn: model.tagFilter == nil) { model.tagFilter = nil }
-                ForEach(model.summary.byTag) { total in
-                    chip(label: tagName(total.tag), color: Palette.color(total.tag), isOn: model.tagFilter == total.id) {
-                        model.tagFilter = model.tagFilter == total.id ? nil : total.id
-                    }
-                }
-            }
-            .padding(.vertical, 1)
-        }
-        .accessibilityElement(children: .contain)
-        .frame(height: 32)
-        .accessibilityLabel(L("Filter by tag"))
-        .id(model.activityFilter?.title)
-    }
-
-    private func chip(label: String, color: Color, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                    .overlay(Circle().strokeBorder(isOn ? Theme.onAccent.opacity(0.6) : .clear))
-                Text(label).fontWeight(isOn ? .semibold : .medium)
-            }
-            .foregroundStyle(isOn ? Theme.onAccent : Theme.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(isOn ? Theme.accent : Theme.panel, in: Capsule())
-            .overlay(Capsule().strokeBorder(isOn ? .clear : Theme.line))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(RowFeedback(radius: 14))
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
-
-/// Every record of the day, grouped into sessions, with an inspector for
-/// the selected one.
+/// Every record of the stretch picked, grouped by what came after what, with
+/// an inspector for the ones selected.
 struct RecordsView: View {
     @EnvironmentObject private var model: AppModel
-    let events: [ActivityEvent]
-
     @State private var opened: Set<Date> = []
     @State private var collapsed: Set<Date> = []
+    /// Where a range selected with Shift begins.
+    @State private var anchor: Int64?
+    @FocusState private var focused: Bool
     @Environment(\.pageWidth) private var pageWidth
 
     private var isFiltered: Bool {
@@ -72,53 +18,47 @@ struct RecordsView: View {
     }
 
     var body: some View {
-        let blocks = model.filteredBlocks
-        let selected = events.first { $0.id == model.selectedEventID }
-        let current = selected.flatMap { event in blocks.first { $0.events.contains { $0.id == event.id } } }
-            ?? blocks.first { $0.start == model.selectedBlock }
-            ?? blocks.last
-
+        let blocks = model.scopedBlocks
+        let picked = model.selectedEvents
         VStack(alignment: .leading, spacing: 20) {
-            // Folded, the details of the selected record come first: below a
-            // long list they would be out of sight.
-            if let current {
-                DayStrip(blocks: blocks, current: current)
-                    .onChange(of: model.selectedEventID) { _, id in
-                        if id != nil { collapsed.remove(current.start) }
-                    }
-            }
-            if pageWidth < 860, selected != nil {
-                Inspector(event: selected, blocks: blocks)
-            }
-            Fold(spacing: 28) {
-                VStack(spacing: 12) {
-                    Card(padding: EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18)) {
-                        VStack(spacing: 0) {
-                            if blocks.isEmpty {
-                                Text(L("No matching records")).foregroundStyle(Theme.muted)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14)
+            // Folded, the details come first: below a long list they would be
+            // out of sight.
+            if pageWidth < 860, !picked.isEmpty { RecordsInspector(events: picked) }
+            Fold {
+                Card(padding: EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)) {
+                    VStack(spacing: 0) {
+                        if blocks.isEmpty {
+                            Text(L("No matching records")).foregroundStyle(Theme.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14)
+                        }
+                        ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
+                            if !isFiltered, index > 0 {
+                                let from = blocks[index - 1].end
+                                if block.start.timeIntervalSince(from) >= 300 { AwayRow(from: from, to: block.start) }
                             }
-                            ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                                if !isFiltered, index > 0 {
-                                    let gap = block.start.timeIntervalSince(blocks[index - 1].end)
-                                    if gap >= 300 { awayRow(from: blocks[index - 1].end, to: block.start) }
-                                }
-                                group(block, isOpen: isOpen(block, current: current), selected: selected)
-                            }
+                            group(block, blocks: blocks)
                         }
                     }
                 }
-                if pageWidth >= 860 {
-                    Inspector(event: selected, blocks: blocks).frame(width: 320)
-                        .padding(.top, 4)
-                }
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focused)
+                .onKeyPress(.upArrow) { step(-1, blocks) }
+                .onKeyPress(.downArrow) { step(1, blocks) }
+                .onDeleteCommand { model.delete(model.selectedEvents) }
+                if pageWidth >= 860 { RecordsInspector(events: picked).frame(width: 330) }
             }
         }
     }
 
-    private func isOpen(_ block: Block, current: Block?) -> Bool {
+    // MARK: Which groups are open
+
+    /// The group of the selected record is open, or else the latest one.
+    private func isOpen(_ block: Block, blocks: [Block]) -> Bool {
         if opened.contains(block.start) { return true }
-        return block.start == current?.start && !collapsed.contains(block.start)
+        if collapsed.contains(block.start) { return false }
+        if block.events.contains(where: { $0.id.map(model.selectedIDs.contains) ?? false }) { return true }
+        return model.selectedIDs.isEmpty && (block.start == blocks.last?.start || isFiltered && blocks.count <= 12)
     }
 
     private func toggle(_ block: Block, isOpen: Bool) {
@@ -128,81 +68,126 @@ struct RecordsView: View {
         } else {
             collapsed.remove(block.start)
             opened.insert(block.start)
-            model.selectedEventID = nil
-            model.selectedBlock = block.start
         }
     }
 
-    private func awayRow(from: Date, to: Date) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Color.clear.frame(width: 12)
-                Text("\(Fmt.time(from)) – \(Fmt.time(to))").monospacedDigit().foregroundStyle(Theme.muted)
-                    .frame(width: 100, alignment: .leading)
-                Capsule().strokeBorder(Theme.faint, style: StrokeStyle(lineWidth: 1, dash: [2, 2])).frame(width: 4, height: 18)
-                Text(L("Away")).foregroundStyle(Theme.muted)
-                Text(awayNote(from: from, to: to)).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                Spacer()
-                Text(Fmt.duration(to.timeIntervalSince(from))).monospacedDigit().foregroundStyle(Theme.muted)
+    /// Records of a few seconds are only noise in the list.
+    private func rows(_ block: Block) -> [ActivityEvent] {
+        block.events.filter { $0.duration >= 3 || ($0.id.map(model.selectedIDs.contains) ?? false) }
+    }
+
+    // MARK: Selecting
+
+    private func pick(_ event: ActivityEvent, _ blocks: [Block]) {
+        guard let id = event.id else { return }
+        focused = true
+        let keys = NSEvent.modifierFlags
+        if keys.contains(.shift), let anchor {
+            let order = blocks.flatMap(rows).compactMap(\.id)
+            if let a = order.firstIndex(of: anchor), let b = order.firstIndex(of: id) {
+                model.selectedIDs = Set(order[min(a, b)...max(a, b)])
+                return
             }
-            .frame(minHeight: 40)
-            Hairline()
         }
+        if keys.contains(.command) {
+            if model.selectedIDs.remove(id) == nil { model.selectedIDs.insert(id) }
+        } else {
+            model.selectedIDs = [id]
+        }
+        anchor = id
     }
 
-    /// What was going on while nothing was typed or clicked: sound that
-    /// kept playing, a call, or nothing at all.
-    private func awayNote(from: Date, to: Date) -> String {
-        let during = model.background.filter { $0.end > from && $0.start < to && min($0.end, to).timeIntervalSince(max($0.start, from)) >= 30 }
-        let calls = Set(during.filter { $0.layer == Layer.mic.rawValue }.map(\.appName)).sorted()
-        let sound = Set(during.filter { $0.layer == Layer.audio.rawValue }.map(\.appName)).sorted()
-        if !calls.isEmpty { return String(format: L("no input, on a call in %@"), calls.joined(separator: L(", "))) }
-        if !sound.isEmpty { return String(format: L("no input, %@ was playing"), sound.joined(separator: L(", "))) }
-        return L("no keyboard or mouse input")
+    private func step(_ delta: Int, _ blocks: [Block]) -> KeyPress.Result {
+        let order = blocks.filter { isOpen($0, blocks: blocks) }.flatMap(rows).compactMap(\.id)
+        guard !order.isEmpty else { return .ignored }
+        let current = order.firstIndex { model.selectedIDs.contains($0) }
+        let next = min(max((current ?? (delta > 0 ? -1 : order.count)) + delta, 0), order.count - 1)
+        model.selectedIDs = [order[next]]
+        anchor = order[next]
+        return .handled
     }
 
-    private func group(_ block: Block, isOpen: Bool, selected: ActivityEvent?) -> some View {
-        let rows = block.events.filter { $0.duration >= 3 || $0.id == selected?.id }
+    private func group(_ block: Block, blocks: [Block]) -> some View {
+        let isOpen = isOpen(block, blocks: blocks)
+        let rows = rows(block)
         return VStack(spacing: 0) {
             Button { toggle(block, isOpen: isOpen) } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.muted)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .frame(width: 12)
-                    Text("\(Fmt.time(block.start)) – \(Fmt.time(block.end))")
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.muted)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.muted)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
+                    Text("\(Fmt.time(block.start)) – \(Fmt.time(block.end))").foregroundStyle(Theme.muted)
                         .frame(width: 100, alignment: .leading)
                     Capsule().fill(Palette.color(block.tag)).frame(width: 4, height: 18)
                     Text(tagName(block.tag)).fontWeight(.semibold).lineLimit(1).fixedSize()
-                    Text(block.title).foregroundStyle(Theme.muted).lineLimit(1)
-                    if !model.devices.isEmpty {
-                        Badge(text: model.deviceName(forDevice: block.device))
-                    }
+                    Text(block.title).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                    if !model.devices.isEmpty { Badge(text: model.deviceName(forDevice: block.device)) }
                     Spacer(minLength: 8)
                     Text(Fmt.records(rows.count)).font(TypeScale.caption).foregroundStyle(Theme.muted).fixedSize()
-                    Text(Fmt.duration(block.duration)).fontWeight(.semibold).monospacedDigit()
-                        .frame(minWidth: 64, alignment: .trailing)
+                    Text(Fmt.duration(block.duration)).fontWeight(.semibold).frame(minWidth: 64, alignment: .trailing)
                 }
-                .frame(minHeight: 46)
+                .padding(.horizontal, 4)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowFeedback())
+            .contextMenu {
+                Button(L("Select all of these")) {
+                    model.selectedIDs = Set(block.events.compactMap(\.id))
+                    anchor = block.events.first?.id
+                }
+            }
             if isOpen {
+                if Set(rows.map(\.bundleID)).count > 1 {
+                    AppStrip(interval: DateInterval(start: block.start, end: block.end)).padding(.leading, 26).padding(.bottom, 6)
+                }
                 VStack(spacing: 2) {
                     ForEach(rows) { event in
-                        RecordRow(event: event, isSelected: event.id == selected?.id) {
-                            model.selectedBlock = block.start
-                            model.selectedEventID = event.id
-                        }
+                        RecordRow(event: event, isSelected: event.id.map(model.selectedIDs.contains) ?? false) { pick(event, blocks) }
                     }
                 }
                 .padding(.bottom, 8)
             }
             Hairline()
         }
+    }
+}
+
+/// Time nothing was recorded, with a way to say what it was.
+private struct AwayRow: View {
+    @EnvironmentObject private var model: AppModel
+    let from: Date
+    let to: Date
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Color.clear.frame(width: 12, height: 1)
+                Text("\(Fmt.time(from)) – \(Fmt.time(to))").foregroundStyle(Theme.muted).frame(width: 100, alignment: .leading)
+                Capsule().strokeBorder(Theme.faint, style: StrokeStyle(lineWidth: 1, dash: [2, 2])).frame(width: 4, height: 18)
+                Text(L("Away")).foregroundStyle(Theme.muted)
+                Text(note).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                Spacer(minLength: 8)
+                if let gap = model.gaps.first(where: { $0.start < to && $0.end > from }) {
+                    Button(L("Log")) { model.offlineDraft = gap }.buttonStyle(.trLink)
+                        .help(L("Write down what you did in this time"))
+                }
+                Text(Fmt.duration(to.timeIntervalSince(from))).foregroundStyle(Theme.muted).frame(minWidth: 64, alignment: .trailing)
+            }
+            .padding(.horizontal, 4)
+            .frame(minHeight: 40)
+            Hairline()
+        }
+    }
+
+    /// What was going on while nothing was typed or clicked: sound that kept
+    /// playing, a call, or nothing at all.
+    private var note: String {
+        let during = model.background.filter { $0.end > from && $0.start < to && min($0.end, to).timeIntervalSince(max($0.start, from)) >= 30 }
+        let calls = Set(during.filter { $0.layer == Layer.mic.rawValue }.map(\.appName)).sorted()
+        let sound = Set(during.filter { $0.layer == Layer.audio.rawValue }.map(\.appName)).sorted()
+        if !calls.isEmpty { return String(format: L("no input, on a call in %@"), calls.joined(separator: L(", "))) }
+        if !sound.isEmpty { return String(format: L("no input, %@ was playing"), sound.joined(separator: L(", "))) }
+        return L("no keyboard or mouse input")
     }
 }
 
@@ -213,239 +198,314 @@ private struct RecordRow: View {
     let action: () -> Void
     @State private var hovering = false
 
+    /// What a menu opened on this row acts on: all that is selected when the
+    /// row is part of it.
+    private var targets: [ActivityEvent] { isSelected ? model.selectedEvents : [event] }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Text(Fmt.time(event.start)).monospacedDigit().foregroundStyle(Theme.muted)
-                    .frame(width: 44, alignment: .leading)
+                Text(Fmt.time(event.start)).foregroundStyle(Theme.muted).frame(width: 44, alignment: .leading)
                 AppIcon(bundleID: event.bundleID, size: 26)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(event.headline).fontWeight(.medium).lineLimit(1)
-                        Badge(text: event.kindName)
-                    }
+                    Text(event.headline).fontWeight(.medium).lineLimit(1)
                     if let detail = event.detail {
-                        Text(detail).font(TypeScale.caption).foregroundStyle(Theme.muted)
-                            .lineLimit(1).truncationMode(.middle)
+                        Text(detail).font(TypeScale.caption).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
                     }
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 4) {
                     ForEach(model.tagger.tags(for: event).prefix(2)) { tag in TagChip(tag: tag, round: true) }
                 }
-                Text(Fmt.duration(event.duration)).monospacedDigit().foregroundStyle(Theme.muted)
-                    .frame(width: 56, alignment: .trailing)
+                Text(Fmt.duration(event.duration)).foregroundStyle(Theme.muted).frame(width: 60, alignment: .trailing)
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 50)
+            .frame(minHeight: 46)
             .background(isSelected ? Theme.soft : (hovering ? Theme.hover : .clear),
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule().fill(Theme.accent).frame(width: 3, height: 22).offset(x: 1)
-                }
+                if isSelected { Capsule().fill(Theme.accent).frame(width: 3, height: 22).offset(x: 1) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.leading, 12)
-        .padding(.trailing, -10)
         .onHover { hovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
-            Button(L("Delete this record"), role: .destructive) { model.deleteEvent(event) }
+            Menu(L("Change tag")) {
+                ForEach(model.tags.filter(\.enabled)) { tag in Button(tag.displayName) { model.retag(targets, as: tag) } }
+            }
+            if targets.contains(where: model.hasManualTag) {
+                Button(L("Back to automatic tags")) { model.clearTags(of: targets) }
+            }
+            if targets.count == 1, !event.isOffline {
+                Button(L("Make a rule…")) { model.ruleDraft = model.draft(for: event, tag: model.tagger.primary(for: event)) }
+            }
+            if model.canMerge(targets) { Button(L("Merge into one")) { model.merge(targets) } }
+            if targets.contains(where: model.canEdit) {
+                Divider()
+                Button(targets.count == 1 ? L("Delete this record") : L("Delete these records"), role: .destructive) { model.delete(targets) }
+            }
         }
     }
 }
 
-/// The whole day as one ribbon, the open session singled out, and the apps
-/// of that session in order below.
-private struct DayStrip: View {
-    @EnvironmentObject private var model: AppModel
-    let blocks: [Block]
-    let current: Block
+// MARK: Inspector
+
+/// Details of what is selected, and everything that can be put right.
+struct RecordsInspector: View {
+    let events: [ActivityEvent]
 
     var body: some View {
-        let scale = DayScale(day: model.day, first: model.summary.first, last: model.summary.last)
-        let runs = Analyzer.appRuns(current.events, in: DateInterval(start: current.start, end: current.end),
-                                    tagger: model.tagger, maxGap: 5)
-        VStack(alignment: .leading, spacing: 14) {
-            DayTrace(scale: scale, blocks: blocks, now: model.isToday ? Date() : nil, height: 30,
-                     highlighted: current.start, onSelect: { block in
-                model.selectedBlock = block.start
-                model.selectedEventID = block.events.first?.id
-            })
-            .accessibilityLabel(L("The whole day; click a session to magnify it"))
+        if events.count > 1 {
+            BatchInspector(events: events)
+        } else if let event = events.first {
+            RecordInspector(event: event).id(event.id)
+        } else {
+            Card(padding: .hv(20, 18)) {
+                EmptyState(title: L("Click a record to change it"), note: "", symbol: "cursorarrow.click")
+                    .frame(height: 180)
+                    .help(L("Hold ⌘ or ⇧ to select several"))
+            }
+        }
+    }
+}
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Capsule().fill(Palette.color(current.tag)).frame(width: 4, height: 14)
-                    Text(tagName(current.tag)).fontWeight(.semibold)
-                    Text("\(Fmt.time(current.start)) – \(Fmt.time(current.end))").monospacedDigit()
-                        .foregroundStyle(Theme.muted)
-                    Spacer()
-                    Text(Fmt.records(current.events.count) + " · " + Fmt.duration(current.duration))
+/// Several records at once.
+private struct BatchInspector: View {
+    @EnvironmentObject private var model: AppModel
+    let events: [ActivityEvent]
+
+    var body: some View {
+        Card(padding: .hv(18, 18)) {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(format: L("%d records selected"), events.count)).font(TypeScale.heading)
+                    Text("\(Fmt.time(events.first?.start ?? Date())) – \(Fmt.time(events.map(\.end).max() ?? Date())) · "
+                         + Fmt.duration(events.reduce(0) { $0 + $1.duration }))
                         .font(TypeScale.caption).foregroundStyle(Theme.muted)
                 }
-                GeometryReader { geo in
-                    let total = max(runs.reduce(0) { $0 + $1.end.timeIntervalSince($1.start) }, 1)
-                    let usable = max(0, geo.size.width - CGFloat(max(runs.count - 1, 0)) * 3)
-                    HStack(spacing: 3) {
-                        ForEach(runs) { run in
-                            let width = usable * CGFloat(run.end.timeIntervalSince(run.start) / total)
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Palette.color(run.tag).opacity(0.16))
-                                .overlay(alignment: .leading) {
-                                    if width > 56 {
-                                        HStack(spacing: 6) {
-                                            AppIcon(bundleID: run.bundleID, size: 16)
-                                            Text(run.appName).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                                        }
-                                        .padding(.horizontal, 8)
-                                    } else if width > 26 {
-                                        AppIcon(bundleID: run.bundleID, size: 16).frame(maxWidth: .infinity)
-                                    }
-                                }
-                                .frame(width: max(1, width))
-                                .help("\(run.appName) · \(Fmt.time(run.start)) – \(Fmt.time(run.end))")
+                VStack(alignment: .leading, spacing: 8) {
+                    FlowLayout(spacing: 6) {
+                        ForEach(model.tags.filter(\.enabled)) { tag in
+                            TagChoice(tag: tag, isOn: events.allSatisfy { model.tagger.primary(for: $0)?.id == tag.id }) {
+                                model.retag(events, as: tag)
+                            }
                         }
                     }
+                    if events.contains(where: model.hasManualTag) {
+                        Button(L("Back to automatic tags")) { model.clearTags(of: events) }.buttonStyle(.trLink)
+                    }
                 }
-                .frame(height: 34)
-                .accessibilityLabel(L("Apps in the selected session, in order"))
+                Hairline()
+                HStack(spacing: 8) {
+                    Button(L("Merge into one")) { model.merge(events) }.buttonStyle(.trBordered).disabled(!model.canMerge(events))
+                        .help(L("Records can be merged when nothing else lies between them"))
+                    Spacer(minLength: 0)
+                    Button(role: .destructive) { model.delete(events) } label: { Label(L("Delete"), systemImage: "trash") }
+                        .buttonStyle(.trBordered).disabled(!events.contains(where: model.canEdit))
+                }
             }
         }
     }
 }
 
-/// Details of one record, its tags, and a shortcut to turn a tag into a rule.
-private struct Inspector: View {
+private struct RecordInspector: View {
     @EnvironmentObject private var model: AppModel
-    let event: ActivityEvent?
-    let blocks: [Block]
+    let event: ActivityEvent
+    @State private var name = ""
+    @State private var from = Date()
+    @State private var to = Date()
+    @State private var splitsAt = Date()
+    @State private var splitting = false
+
+    /// The times as typed; a minute left alone keeps its seconds.
+    private var edited: DateInterval? {
+        func exact(_ new: Date, _ old: Date) -> Date { Fmt.time(new) == Fmt.time(old) ? old : new }
+        let start = exact(from, event.start), end = exact(to, event.end)
+        return start < end ? DateInterval(start: start, end: end) : nil
+    }
+
+    private var timeChanged: Bool { Fmt.time(from) != Fmt.time(event.start) || Fmt.time(to) != Fmt.time(event.end) }
 
     var body: some View {
-        if let event {
-            content(event)
-        } else {
-            Well(padding: .hv(20, 18)) {
-                EmptyState(title: L("No record selected"),
-                           note: L("Open a session on the left and click a record to see its details and edit its tags."),
-                           symbol: "cursorarrow.click")
-                    .frame(height: 240)
+        Card(padding: .hv(18, 18)) {
+            VStack(alignment: .leading, spacing: 16) {
+                heading
+                facts
+                Hairline()
+                tags
+                if model.canEdit(event) {
+                    Hairline()
+                    times
+                }
             }
+        }
+        .onAppear(perform: load)
+        .onChange(of: event.start) { load() }
+        .onChange(of: event.end) { load() }
+    }
+
+    private func load() {
+        name = event.title
+        (from, to) = (event.start, event.end)
+        splitsAt = event.start + event.duration / 2
+    }
+
+    private var heading: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AppIcon(bundleID: event.bundleID, size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                if event.isOffline, model.canEdit(event) {
+                    TextField(L("What did you do?"), text: $name)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { model.renameOffline(event, to: name) }
+                } else {
+                    Text(event.title.isEmpty ? event.appName : event.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(4)
+                        .textSelection(.enabled)
+                }
+                // This Mac's records show their times below, where they can be changed.
+                if !model.canEdit(event) {
+                    Text("\(Fmt.time(event.start)) – \(Fmt.time(event.end)) · \(Fmt.duration(event.duration))")
+                        .font(TypeScale.caption).foregroundStyle(Theme.muted)
+                }
+            }
+            Spacer(minLength: 0)
         }
     }
 
-    private func content(_ event: ActivityEvent) -> some View {
-        let tags = model.tagger.tags(for: event)
-        let session = blocks.first { $0.start <= event.start && event.start < $0.end }
+    private var facts: some View {
         let same = model.events.filter { sameItem($0, event) }
-        return VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top, spacing: 12) {
-                AppIcon(bundleID: event.bundleID, size: 36)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(event.title.isEmpty ? event.appName : event.title)
-                        .font(.system(size: 16, weight: .semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                    Text("\(Fmt.time(event.start)) – \(Fmt.time(event.end)) · \(Fmt.duration(event.duration))")
-                        .font(TypeScale.caption).monospacedDigit()
-                        .foregroundStyle(Theme.muted)
-                }
+        return Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 7) {
+            if !event.isOffline { field(L("App")) { Text(event.appName) } }
+            field(L("Type")) { Text(event.kindName) }
+            if !model.devices.isEmpty { field(L("Mac")) { Text(model.deviceName(for: event)) } }
+            if let block = model.blocks.first(where: { block in block.events.contains { $0.id == event.id } }) {
+                field(L("Session")) { Text("\(tagName(block.tag)) · \(Fmt.time(block.start)) – \(Fmt.time(block.end))") }
             }
-            Well(padding: .hv(14, 12)) {
-            Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 8) {
-                field(L("App")) { Text(event.appName) }
-                field(L("Type")) { Text(event.kindName) }
-                if !model.devices.isEmpty {
-                    field(L("Mac")) { Text(model.deviceName(for: event)) }
-                }
-                if let path = event.path, !path.isEmpty {
-                    field(L("Path")) {
-                        Text(Analyzer.abbreviate(path)).font(Theme.mono).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let detail = event.url.flatMap({ _ in event.detail }) {
-                    field(L("URL")) {
-                        Text(detail).font(Theme.mono).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let session {
-                    field(L("Session")) {
-                        Text("\(tagName(session.tag)) · \(Fmt.time(session.start)) – \(Fmt.time(session.end))")
-                    }
-                }
+            if let project = model.projects.project(for: event) { field(L("Project")) { Text(project.name) } }
+            if let path = event.path, !path.isEmpty {
+                field(L("Path")) { Text(Analyzer.abbreviate(path)).font(Theme.mono).textSelection(.enabled).lineLimit(4) }
+            }
+            if event.url != nil, let detail = event.detail {
+                field(L("URL")) { Text(detail).font(Theme.mono).textSelection(.enabled).lineLimit(4) }
+            }
+            if same.count > 1 {
                 field(model.isToday ? L("Today") : L("That day")) {
-                    Text(String(format: L("Seen %1$d times, %2$@ in total"), same.count,
-                                Fmt.duration(same.reduce(0) { $0 + $1.duration })))
+                    Text(String(format: L("Seen %1$d times, %2$@ in total"), same.count, Fmt.duration(same.reduce(0) { $0 + $1.duration })))
                 }
             }
-            .font(TypeScale.caption)
+        }
+        .font(TypeScale.caption)
+    }
+
+    private var tags: some View {
+        let tags = model.tagger.tags(for: event)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(L("Tags")).fontWeight(.semibold)
+                Spacer()
+                if model.hasManualTag(event) {
+                    Button(L("Back to automatic")) { model.clearTags(of: [event]) }.buttonStyle(.trLink).font(TypeScale.caption)
+                }
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text(L("Tags")).font(TypeScale.heading)
-                FlowLayout(spacing: 6) {
-                    ForEach(tags) { tag in
-                        HStack(spacing: 6) {
-                            Circle().fill(Palette.color(tag)).frame(width: 8, height: 8)
-                            Text(tag.displayName)
-                            if !model.tagger.isManual(tag, for: event) {
-                                Text(L("auto")).font(.system(size: 11)).foregroundStyle(Theme.muted)
-                            }
-                            Button { model.removeTag(tag, from: event) } label: {
-                                Image(systemName: "xmark").font(.system(size: 8, weight: .heavy))
-                                    .foregroundStyle(Theme.muted)
-                                    .frame(width: 20, height: 20)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(format: L("Remove tag %@"), tag.displayName))
+            FlowLayout(spacing: 6) {
+                ForEach(tags) { tag in
+                    HStack(spacing: 6) {
+                        Swatch(tag, size: 8, round: true)
+                        Text(tag.displayName)
+                        if !model.tagger.isManual(tag, for: event) {
+                            Text(L("auto")).font(.system(size: 11)).foregroundStyle(Theme.muted)
                         }
-                        .padding(EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 4))
-                        .background(Palette.color(tag).opacity(0.12), in: Capsule())
+                        Button { model.removeTag(tag, from: event) } label: {
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(Theme.muted)
+                                .frame(width: 20, height: 20).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(format: L("Remove tag %@"), tag.displayName))
                     }
-                    Menu {
+                    .padding(EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 4))
+                    .background(Palette.color(tag).opacity(0.14), in: Capsule())
+                }
+                Menu {
+                    ForEach(model.tags.filter(\.enabled)) { tag in Button(tag.displayName) { model.retag([event], as: tag) } }
+                    Divider()
+                    Menu(L("Add a second tag")) {
                         ForEach(model.tags.filter { tag in tag.enabled && !tags.contains { $0.id == tag.id } }) { tag in
                             Button(tag.displayName) { model.addTag(tag, to: event) }
                         }
-                    } label: {
-                        Text(L("Add tag")).fontWeight(.semibold).foregroundStyle(Theme.accent)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .overlay(Capsule().strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                } label: {
+                    Label(tags.isEmpty ? L("Add tag") : L("Change"), systemImage: "tag").padding(.horizontal, 10).frame(height: 26)
+                        .background(Theme.fill, in: Capsule()).contentShape(Capsule())
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
-            if let suggestion = suggestion(for: event, tags: tags) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(suggestion.text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                    Button(L("Save as rule")) {
-                        model.addRule(to: suggestion.tag, field: suggestion.rule.field, op: suggestion.rule.op,
-                                      value: suggestion.rule.value)
-                    }
-                    .buttonStyle(TRButtonStyle(kind: .prominent, height: 28))
+            if !event.isOffline {
+                Button { model.ruleDraft = model.draft(for: event, tag: tags.first) } label: {
+                    Label(L("Tag things like this automatically…"), systemImage: "wand.and.stars")
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .raised(radius: 12)
+                .buttonStyle(.trLink)
+                .font(TypeScale.caption)
             }
-            Button(role: .destructive) { model.deleteEvent(event) } label: {
-                Label(L("Delete this record"), systemImage: "trash")
-            }
-            .buttonStyle(.plain)
-            .font(TypeScale.caption)
-            .foregroundStyle(Theme.muted)
         }
+    }
+
+    private var times: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("Time")).fontWeight(.semibold)
+            TimeSpanFields(from: $from, to: $to, day: model.dayInterval)
+            if timeChanged {
+                HStack(spacing: 8) {
+                    Button(L("Change time")) { if let edited { model.setTime(of: event, start: edited.start, end: edited.end) } }
+                        .buttonStyle(TRButtonStyle(kind: .prominent, height: 28)).disabled(edited == nil)
+                    Button(L("Cancel"), action: load).buttonStyle(TRButtonStyle(kind: .bordered, height: 28))
+                }
+            }
+            HStack(spacing: 8) {
+                Button { splitting = true } label: { Label(L("Split…"), systemImage: "scissors") }
+                    .buttonStyle(TRButtonStyle(kind: .bordered, height: 28))
+                    .disabled(event.duration < 120)
+                    .popover(isPresented: $splitting, arrowEdge: .bottom) { splitter }
+                Spacer(minLength: 0)
+                Button(role: .destructive) { model.delete([event]) } label: { Label(L("Delete"), systemImage: "trash") }
+                    .buttonStyle(TRButtonStyle(kind: .bordered, height: 28))
+            }
+        }
+    }
+
+    private var splitter: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("Split in two at")).fontWeight(.semibold)
+            Slider(value: Binding(get: { splitsAt.timeIntervalSince(event.start) }, set: { splitsAt = event.start + $0 }),
+                   in: 1...max(2, event.duration - 1))
+                .accessibilityValue(Fmt.time(splitsAt))
+            HStack {
+                Text("\(Fmt.time(event.start)) – \(Fmt.time(splitsAt))")
+                Spacer()
+                Text("\(Fmt.time(splitsAt)) – \(Fmt.time(event.end))")
+            }
+            .foregroundStyle(Theme.muted)
+            HStack {
+                Spacer()
+                Button(L("Cancel")) { splitting = false }.keyboardShortcut(.cancelAction)
+                Button(L("Split")) { splitting = false; model.split(event, at: splitsAt) }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .monospacedDigit()
+        .padding(16)
+        .frame(width: 300)
     }
 
     private func field<Content: View>(_ label: String, @ViewBuilder value: () -> Content) -> some View {
         GridRow {
-            Text(label).foregroundStyle(Theme.muted).frame(width: 58, alignment: .leading)
+            Text(label).foregroundStyle(Theme.muted).fixedSize().gridColumnAlignment(.leading)
             value().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -456,31 +516,68 @@ private struct Inspector: View {
         if let url = b.url, !url.isEmpty { return a.url == url }
         return a.title == b.title
     }
+}
 
-    /// After a tag is added by hand, offers to make it automatic for
-    /// everything from the same site, folder or app.
-    private func suggestion(for event: ActivityEvent, tags: [Tag]) -> (text: String, tag: Tag, rule: Rule)? {
-        guard let tag = tags.first(where: { model.tagger.isManual($0, for: event) }), let tagID = tag.id else { return nil }
-        let rule: Rule, label: String
-        if let host = event.host {
-            rule = Rule(tagID: tagID, field: .url, op: .contains, value: host)
-            label = host
-        } else if let path = event.path, !path.isEmpty {
-            let folder = (path as NSString).deletingLastPathComponent
-            rule = Rule(tagID: tagID, field: .path, op: .hasPrefix, value: folder)
-            label = Analyzer.abbreviate(folder)
-        } else {
-            rule = Rule(tagID: tagID, field: .app, op: .equals, value: event.bundleID)
-            label = event.appName
+/// Lays children out in rows that are always full: as many columns as fit,
+/// preferably a number that divides the children evenly, and the children of a
+/// shorter row are wider. There is never an empty place at the end.
+struct EvenRows: Layout {
+    var spacing: CGFloat = 8
+    var minColumns = 1
+    var maxColumns = 4
+    /// Rows share out whatever height is offered.
+    var fills = false
+
+    static func columns(count: Int, fitting: Int) -> Int {
+        guard count > 1, fitting > 1 else { return 1 }
+        let most = min(count, fitting)
+        return stride(from: most, through: 2, by: -1).first { count % $0 == 0 } ?? most
+    }
+
+    /// How many children go in each row, the fuller rows first.
+    static func rows(count: Int, columns: Int) -> [Int] {
+        guard count > 0 else { return [] }
+        let rows = (count + columns - 1) / columns
+        return (0..<rows).map { count / rows + ($0 < count % rows ? 1 : 0) }
+    }
+
+    private struct Row { var range: Range<Int>; var width: CGFloat; var height: CGFloat }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        let widest = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let fitting = width.isFinite ? Int((width + spacing) / (widest + spacing)) : maxColumns
+        let columns = Self.columns(count: subviews.count, fitting: min(maxColumns, max(minColumns, fitting)))
+        var first = 0
+        return Self.rows(count: subviews.count, columns: columns).map { count in
+            let each = max(0, (width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            let range = first..<(first + count)
+            first += count
+            let height = subviews[range].map { $0.sizeThatFits(ProposedViewSize(width: each, height: nil)).height }.max() ?? 0
+            return Row(range: range, width: each, height: height)
         }
-        let exists = model.rules.contains {
-            $0.tagID == tagID && $0.field == rule.field && $0.value.lowercased() == rule.value.lowercased()
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width + spacing } - spacing
+        let width = proposal.width.map { $0.isFinite ? $0 : ideal } ?? ideal
+        let rows = arrange(width: max(0, width), subviews: subviews)
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+        guard fills, let offered = proposal.height, offered.isFinite else { return CGSize(width: max(0, width), height: height) }
+        return CGSize(width: max(0, width), height: max(height, offered))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(width: bounds.width, subviews: subviews)
+        let used = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+        let extra = fills ? max(0, bounds.height - used) / CGFloat(max(1, rows.count)) : 0
+        var y = bounds.minY
+        for row in rows {
+            for (column, index) in row.range.enumerated() {
+                subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (row.width + spacing), y: y),
+                                      proposal: ProposedViewSize(width: row.width, height: row.height + extra))
+            }
+            y += row.height + extra + spacing
         }
-        guard !exists else { return nil }
-        let count = model.events(in: model.weekInterval).filter(rule.matches).count
-        let text = String(format: L("Tag everything from %1$@ as “%2$@”? %3$d records this week."),
-                          label, tag.displayName, count)
-        return (text, tag, rule)
     }
 }
 

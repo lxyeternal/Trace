@@ -2,10 +2,11 @@ import SwiftUI
 import TraceCore
 
 /// The day as parallel lanes: one per tag or app for what was in front,
-/// then sound, calls, and one per Mac. Shows what happened at the same time.
+/// then sound, calls, and one per Mac. Bars that line up happened at the
+/// same time.
 struct GanttCard: View {
     @EnvironmentObject private var model: AppModel
-    @State private var grouping: GanttGrouping = .tag
+    private var grouping: GanttGrouping { model.grouping == .app ? .app : .tag }
     @State private var showsAllOpen = false
     private let openLimit = 6
 
@@ -18,24 +19,6 @@ struct GanttCard: View {
         let scale = DayScale(day: model.day, first: firstMoment(gantt), last: lastMoment(gantt))
         Card(padding: EdgeInsets(top: 16, leading: 20, bottom: 18, trailing: 20)) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    SectionTitle(title: L("The day in lanes"),
-                                 note: L("Each lane is one thing; bars that line up happened at the same time"))
-                    Spacer()
-                    Segmented(options: [(GanttGrouping.tag, L("By tag")), (.app, L("By app"))], selection: $grouping)
-                }
-                if let selection = model.selection {
-                    HStack(spacing: 10) {
-                        Text("\(Fmt.time(selection.start)) – \(Fmt.time(selection.end))").fontWeight(.semibold)
-                        Text(Fmt.duration(selection.duration)).foregroundStyle(Theme.muted)
-                        Button(L("See what happened")) { model.timelineMode = .byTag }.buttonStyle(.trLink)
-                        Button(L("Clear")) { model.selection = nil }.buttonStyle(.trLink)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(Theme.soft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-
                 axis(scale)
                 if !schedule.isEmpty {
                     section(L("CALENDAR"), rows: schedule.rows, scale: scale)
@@ -131,7 +114,7 @@ struct GanttCard: View {
             ForEach(rows) { row in
                 HStack(spacing: 0) {
                     label(row).frame(width: labelWidth, alignment: .leading)
-                    GanttLane(row: row, scale: scale, showsNow: model.isToday) { bar in
+                    GanttLane(row: row, scale: scale, showsNow: model.isToday, present: model.latest, selection: model.selection) { bar in
                         let interval = DateInterval(start: bar.start, end: bar.end)
                         model.selection = model.selection == interval ? nil : interval
                     }
@@ -180,7 +163,10 @@ private struct GanttLane: View {
     let row: GanttRow
     let scale: DayScale
     let showsNow: Bool
+    var present = Date()
+    let selection: DateInterval?
     let select: (GanttBar) -> Void
+    @State private var hovered: GanttBar?
 
     private var barHeight: CGFloat { row.kind == .tag || row.kind == .app ? 18 : (row.kind == .open ? 12 : 14) }
 
@@ -198,39 +184,14 @@ private struct GanttLane: View {
                         context.stroke(line, with: .color(Theme.line.opacity(index % 2 == 0 ? 0.9 : 0.45)), lineWidth: 1)
                     }
                 }
-                ForEach(row.bars) { bar in
-                    let x = width * CGFloat(scale.fraction(bar.start))
-                    let w = max(3, width * CGFloat(scale.length(bar.end.timeIntervalSince(bar.start))) - 1)
-                    Button { select(bar) } label: {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(color(bar))
-                            .overlay {
-                                // Planned, not measured: an outline sets it apart.
-                                if row.kind == .calendar {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .strokeBorder(tint.opacity(0.8), lineWidth: 1)
-                                }
-                            }
-                            .frame(width: w, height: barHeight)
-                            .overlay(alignment: .leading) {
-                                // An event's title may run on past its bar, up to the next one.
-                                let room = row.kind == .calendar ? max(w, self.room(after: bar, x: x, width: width)) : w
-                                if !bar.label.isEmpty, room > 54, row.kind != .tag {
-                                    Text(bar.label)
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(row.kind == .app || row.kind == .session ? Color.white : Theme.ink)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 5)
-                                        .frame(width: room, alignment: .leading)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .offset(x: x)
-                    .help(tip(bar))
+                if let selection {
+                    Rectangle().fill(Theme.soft)
+                        .frame(width: width * CGFloat(scale.length(selection.duration)))
+                        .offset(x: width * CGFloat(scale.fraction(selection.start)))
                 }
+                bars(width: width, height: geo.size.height)
                 if showsNow {
-                    let now = scale.fraction(Date())
+                    let now = scale.fraction(present)
                     if now >= 0, now <= 1 {
                         Rectangle().fill(Theme.live).frame(width: 1.5).offset(x: width * CGFloat(now))
                     }
@@ -244,13 +205,57 @@ private struct GanttLane: View {
             : "\(row.label) \(Fmt.duration(row.seconds))")
     }
 
-    /// The width from a bar's start to the next bar, or to the end of the lane.
-    private func room(after bar: GanttBar, x: CGFloat, width: CGFloat) -> CGFloat {
-        let next = row.bars.first { $0.start > bar.start }.map { width * CGFloat(scale.fraction($0.start)) } ?? width
-        return min(next - 4, width) - x
+    /// The bars in one drawing; a busy day has hundreds.
+    private func bars(width: CGFloat, height: CGFloat) -> some View {
+        Canvas { context, size in
+            for (index, bar) in row.bars.enumerated() {
+                let x = width * CGFloat(scale.fraction(bar.start)), w = self.width(of: bar, in: width)
+                let rect = CGRect(x: x, y: (size.height - barHeight) / 2, width: w, height: barHeight)
+                context.fill(Path(roundedRect: rect, cornerRadius: 4, style: .continuous), with: .color(color(bar)))
+                // Planned, not measured: an outline sets it apart.
+                if row.kind == .calendar || isLabelled {
+                    context.stroke(Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 3.5, style: .continuous),
+                                   with: .color(row.kind == .calendar ? tint.opacity(0.8) : Palette.color(bar.tag)), lineWidth: 1)
+                }
+                guard !bar.label.isEmpty, row.kind != .tag else { continue }
+                // An event's title may run on past its bar, up to the next one.
+                let next = index + 1 < row.bars.count ? width * CGFloat(scale.fraction(row.bars[index + 1].start)) : width
+                let room = row.kind == .calendar ? max(w, min(next - 4, width) - x) : w
+                guard room > 54 else { continue }
+                let label = context.resolve(Text(bar.label).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.ink))
+                let line = label.measure(in: CGSize(width: 1000, height: barHeight))
+                var clipped = context
+                clipped.clip(to: Path(CGRect(x: x + 5, y: rect.minY, width: room - 10, height: barHeight)))
+                clipped.draw(label, in: CGRect(x: x + 5, y: rect.midY - line.height / 2, width: max(line.width + 1, room - 10), height: line.height))
+            }
+        }
+        .frame(width: width, height: height)
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            var found: GanttBar?
+            if case .active(let point) = phase { found = bar(at: point.x, width: width) }
+            if found?.id != hovered?.id { hovered = found }
+        }
+        .gesture(SpatialTapGesture().onEnded { tap in if let bar = bar(at: tap.location.x, width: width) { select(bar) } })
+        .help(hovered.map(tip) ?? "")
+    }
+
+    private func width(of bar: GanttBar, in width: CGFloat) -> CGFloat {
+        max(3, width * CGFloat(scale.length(bar.end.timeIntervalSince(bar.start))) - 1)
+    }
+
+    private func bar(at x: CGFloat, width: CGFloat) -> GanttBar? {
+        row.bars.last { bar in
+            let start = width * CGFloat(scale.fraction(bar.start))
+            return x >= start && x <= start + self.width(of: bar, in: width)
+        }
     }
 
     private var tint: Color { row.tint.map(Color.init(rgb:)) ?? Theme.muted }
+
+    /// Bars with a name on them are pale, so that the name can be read on
+    /// any of the tag colours.
+    private var isLabelled: Bool { row.kind == .app || row.kind == .session }
 
     private func color(_ bar: GanttBar) -> Color {
         switch row.kind {
@@ -258,6 +263,7 @@ private struct GanttLane: View {
         case .device: return Theme.muted.opacity(0.5)
         case .audio, .mic: return Palette.color(bar.tag).opacity(0.38)
         case .open: return Palette.color(bar.tag).opacity(bar.faint ? 0.2 : 0.6)
+        case .app, .session: return Palette.color(bar.tag).opacity(0.3)
         default: return Palette.color(bar.tag)
         }
     }

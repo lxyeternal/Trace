@@ -39,10 +39,19 @@ enum Theme {
     /// The edge of a raised surface: barely there in light, a lit rim in dark.
     static let rim = dyn(0x000000, 0xFFFFFF, alpha: (0.05, 0.07))
 
+    /// Colours of tags: indigo, orchid, green, amber, red, slate, teal and
+    /// brown. None is the blue of buttons and links. Hue and lightness were
+    /// chosen together so that any two can be told apart with red-green
+    /// colour blindness too; `paletteNames` says them in words.
     static let palette: [Color] = [
-        dyn(0x3478F6, 0x4C8DFF), dyn(0x9A5CE0, 0xB57BF0), dyn(0x34A86B, 0x3CCB7F), dyn(0xE8912D, 0xF5A947),
-        dyn(0xEB4B6D, 0xF76484), dyn(0x8E8E93, 0x98989D), dyn(0x2AA3B8, 0x4CC3D9), dyn(0xA78B67, 0xB89A74),
+        dyn(0x4F36CD, 0x7863F2), dyn(0xC15DD8, 0xDE78E8), dyn(0x51A477, 0x5FD789), dyn(0xCC8111, 0xDCA02A),
+        dyn(0x9C0A1E, 0xEF667C), dyn(0x485462, 0xB4BFCE), dyn(0x13829C, 0x219BBB), dyn(0x91664D, 0xA3653D),
     ]
+    static var paletteNames: [String] {
+        [L("Indigo"), L("Orchid"), L("Green"), L("Amber"), L("Red"), L("Slate"), L("Teal"), L("Brown")]
+    }
+    /// Something is wrong or used up.
+    static let warning = dyn(0xB3261E, 0xFF7B72)
 
     static let mono = Font.system(size: 12, design: .monospaced)
 }
@@ -200,6 +209,67 @@ extension EdgeInsets {
     static func hv(_ h: CGFloat, _ v: CGFloat) -> EdgeInsets { EdgeInsets(top: v, leading: h, bottom: v, trailing: h) }
 }
 
+/// The way through time, the same on every page that has a date: back, today
+/// and forward at the left edge, then what is on screen.
+struct PeriodSteps: View {
+    let isCurrent: Bool
+    var canGoForward: Bool
+    var backLabel = L("Previous")
+    var forwardLabel = L("Next")
+    let back: () -> Void
+    let today: () -> Void
+    let forward: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            step("chevron.left", backLabel, back)
+            Button(action: today) {
+                Text(L("Today")).font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isCurrent ? Theme.muted : Theme.ink)
+                    .padding(.horizontal, 6).frame(height: 28)
+            }
+            .buttonStyle(RowFeedback(radius: 8))
+            .disabled(isCurrent)
+            .help(L("Go to Today"))
+            step("chevron.right", forwardLabel, forward).disabled(!canGoForward).opacity(canGoForward ? 1 : 0.35)
+        }
+        .background(Theme.fill, in: Capsule())
+        .fixedSize()
+    }
+
+    private func step(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 30, height: 28)
+        }
+        .buttonStyle(RowFeedback(radius: 14))
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A tag to pick from several, as a capsule.
+struct TagChoice: View {
+    let tag: Tag
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Swatch(tag, size: 8, round: true)
+                Text(tag.displayName).fontWeight(isOn ? .semibold : .regular)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(isOn ? Palette.color(tag).opacity(0.16) : Theme.fill, in: Capsule())
+            .overlay(Capsule(style: .circular).strokeBorder(isOn ? Palette.color(tag) : .clear, lineWidth: 1.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
 /// Title row at the top of each page.
 struct PageHeader<Leading: View, Trailing: View>: View {
     let title: String
@@ -234,7 +304,7 @@ struct PageHeader<Leading: View, Trailing: View>: View {
         // With the sidebar folded away, this is the way back to it.
         if model.sidebarHidden { SidebarToggle().padding(.trailing, -6) }
         leading
-        Text(title).font(TypeScale.title).tracking(-0.5).lineLimit(1).help(hint)
+        if !title.isEmpty { Text(title).font(TypeScale.title).tracking(-0.5).lineLimit(1).help(hint) }
         if !pill.isEmpty {
             Text(pill)
                 .font(.system(size: 12, weight: .semibold))
@@ -322,7 +392,7 @@ struct SearchField: View {
         .padding(.horizontal, 10)
         .frame(width: width + 44, height: 32)
         .background(Theme.fill, in: Capsule())
-        .overlay(Capsule().strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: focused ? 2 : 0.5)
+        .overlay(Capsule(style: .circular).strokeBorder(focused ? Theme.accent : Theme.line, lineWidth: focused ? 2 : 0.5)
             .allowsHitTesting(false))
         .animation(.easeOut(duration: 0.12), value: focused)
     }
@@ -490,34 +560,6 @@ struct TagChip: View {
     }
 }
 
-/// The real icon of an installed app, looked up by bundle identifier.
-struct AppIcon: View {
-    let bundleID: String
-    var size: CGFloat = 20
-
-    private static var cache: [String: NSImage] = [:]
-
-    var body: some View {
-        Image(nsImage: Self.icon(for: bundleID))
-            .resizable()
-            .interpolation(.high)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-
-    private static func icon(for bundleID: String) -> NSImage {
-        if let cached = cache[bundleID] { return cached }
-        let image: NSImage
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            image = NSWorkspace.shared.icon(forFile: url.path)
-        } else {
-            image = NSWorkspace.shared.icon(for: .application)
-        }
-        cache[bundleID] = image
-        return image
-    }
-}
-
 /// A thin proportion bar.
 struct Meter: View {
     let fraction: Double
@@ -582,28 +624,87 @@ struct Lane: View {
     let pieces: [Piece]
     var height: CGFloat = 26
     var radius: CGFloat = 6
-    /// Called with a piece's id when it is clicked.
-    var onSelect: ((Int) -> Void)?
+    @State private var hovered: Int?
 
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
-                ForEach(pieces) { piece in
-                    RoundedRectangle(cornerRadius: min(radius, 4), style: .continuous)
-                        .fill(piece.color.opacity(piece.opacity))
-                        .frame(width: max(2, geo.size.width * piece.length - 1.5), height: height)
-                        .offset(x: geo.size.width * piece.start)
-                        .help(piece.tip)
-                        .onTapGesture { onSelect?(piece.id) }
-                        .accessibilityElement()
-                        .accessibilityLabel(piece.tip)
+            let width = geo.size.width
+            Canvas { context, size in
+                for piece in pieces {
+                    let rect = CGRect(x: size.width * piece.start, y: 0, width: max(2, size.width * piece.length - 1.5), height: size.height)
+                    context.fill(Path(roundedRect: rect, cornerRadius: min(radius, 4), style: .continuous),
+                                 with: .color(piece.color.opacity(piece.opacity)))
                 }
+            }
+            .onContinuousHover { phase in
+                var found: Int?
+                if case .active(let point) = phase {
+                    found = pieces.last { point.x >= width * $0.start && point.x <= width * $0.start + max(2, width * $0.length) }?.id
+                }
+                if found != hovered { hovered = found }
             }
         }
         .frame(height: height)
         .background(Theme.fill)
         .clipShape(RoundedRectangle(cornerRadius: radius + 1, style: .continuous))
-        .accessibilityElement(children: .contain)
+        .help(pieces.first { $0.id == hovered }?.tip ?? "")
+        .accessibilityChildren { ForEach(pieces) { Rectangle().accessibilityLabel($0.tip) } }
+    }
+}
+
+/// Many small cells in one drawing. Each still has its tooltip, can be
+/// clicked, and is read out on its own.
+struct CellCanvas: View {
+    let cells: [Int]
+    let rect: (Int, CGSize) -> CGRect
+    let draw: (GraphicsContext, Int, CGRect) -> Void
+    let tip: (Int) -> String
+    var isSpoken: (Int) -> Bool = { _ in true }
+    var action: ((Int) -> Void)?
+    @State private var hovered: Int?
+
+    var body: some View {
+        GeometryReader { geo in
+            Canvas { context, size in
+                for cell in cells { draw(context, cell, rect(cell, size)) }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                var found: Int?
+                if case .active(let point) = phase { found = cell(at: point, geo.size) }
+                if found != hovered { hovered = found }
+            }
+            .gesture(SpatialTapGesture().onEnded { tap in
+                if let cell = cell(at: tap.location, geo.size) { action?(cell) }
+            }, including: action == nil ? .subviews : .all)
+        }
+        .help(hovered.map(tip) ?? "")
+        .accessibilityChildren {
+            ForEach(cells.filter(isSpoken), id: \.self) { cell in
+                Rectangle()
+                    .accessibilityLabel(tip(cell))
+                    .accessibilityAddTraits(action == nil ? [] : .isButton)
+                    .accessibilityAction { action?(cell) }
+            }
+        }
+    }
+
+    private func cell(at point: CGPoint, _ size: CGSize) -> Int? {
+        cells.first { rect($0, size).insetBy(dx: -1, dy: -1).contains(point) }
+    }
+}
+
+/// Gives its content the height that goes with the width there is.
+struct HeightForWidth: Layout {
+    let height: (CGFloat) -> CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 700, height: 0)).width
+        return CGSize(width: width, height: height(width))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 }
 
@@ -650,7 +751,9 @@ struct EmptyState: View {
         VStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 30, weight: .light)).foregroundStyle(Theme.muted)
             Text(title).font(.system(size: 15, weight: .semibold))
-            Text(note).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 380)
+            if !note.isEmpty {
+                Text(note).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 380)
+            }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -671,18 +774,21 @@ struct PulseShape: Shape {
     }
 }
 
-/// The app's mark: the icon's pulse line on an accent tile.
+/// The app's mark, drawn like the app icon.
 struct BrandMark: View {
     var size: CGFloat = 28
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(Theme.brand)
+        RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+            .fill(LinearGradient(stops: [.init(color: Color(red: 0.29, green: 0.66, blue: 1), location: 0),
+                                         .init(color: Color(red: 0.04, green: 0.42, blue: 0.88), location: 0.55),
+                                         .init(color: Color(red: 0.03, green: 0.29, blue: 0.70), location: 1)],
+                                 startPoint: .top, endPoint: .bottom))
             .frame(width: size, height: size)
             .overlay(
                 PulseShape()
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: size * 0.085, lineCap: .round, lineJoin: .round))
-                    .frame(width: size * 0.66, height: size * 0.66)
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: size * 0.078, lineCap: .round, lineJoin: .round))
+                    .frame(width: size * 0.87, height: size * 0.87)
             )
             .accessibilityHidden(true)
     }
@@ -705,6 +811,7 @@ extension ActivityEvent {
     }
 
     var kindName: String {
+        if isOffline { return L("Logged by hand") }
         if let path, !path.isEmpty { return L("File") }
         if let url, !url.isEmpty { return L("Web page") }
         return title.isEmpty ? L("App") : L("Window")

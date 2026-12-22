@@ -10,7 +10,7 @@ struct CalendarView: View {
     var body: some View {
         GeometryReader { geo in
             // The page does not scroll as a whole: the hours do, inside the card.
-            let margin: CGFloat = geo.size.width < 860 ? 24 : 32
+            let margin: CGFloat = geo.size.width < 860 ? 20 : 28
             VStack(alignment: .leading, spacing: 14) {
                 header
                 if !model.hasCalendar { AccessBanner() }
@@ -33,19 +33,11 @@ struct CalendarView: View {
     }
 
     private var header: some View {
-        PageHeader(title: L("Calendar"), subtitle: subtitle,
-                   pill: model.calendarMode == .day && model.calendarShowsNow ? L("Today") : "") {
-            HStack(spacing: 4) {
-                IconButton(symbol: "chevron.left", label: L("Earlier")) { model.shiftCalendar(-1) }
-                IconButton(symbol: "chevron.right", label: L("Later")) { model.shiftCalendar(1) }
-            }
+        PageHeader(title: subtitle) {
+            PeriodSteps(isCurrent: model.calendarShowsNow, canGoForward: true, backLabel: L("Earlier"), forwardLabel: L("Later"),
+                        back: { model.shiftCalendar(-1) }, today: { model.calendarGoToToday() }, forward: { model.shiftCalendar(1) })
         } trailing: {
             HStack(spacing: 10) {
-                Button(L("Today")) { model.calendarGoToToday() }
-                    .buttonStyle(.trBordered)
-                    .fixedSize()
-                    .disabled(model.calendarShowsNow)
-                    .opacity(model.calendarShowsNow ? 0.5 : 1)
                 Segmented(options: [(CalendarMode.day, L("Day")), (.week, L("Week")), (.month, L("Month")), (.year, L("Year"))],
                           selection: $model.calendarMode)
                     .fixedSize()
@@ -59,7 +51,7 @@ struct CalendarView: View {
     private var subtitle: String {
         let interval = model.calendarInterval
         switch model.calendarMode {
-        case .day: return Fmt.day(interval.start)
+        case .day: return Fmt.dayTitle(interval.start)
         case .week: return "\(Fmt.monthDay(interval.start)) – \(Fmt.monthDay(interval.end.addingTimeInterval(-1)))"
         case .month: return Fmt.month(interval.start)
         case .year: return Fmt.year(interval.start)
@@ -125,11 +117,10 @@ private struct AccessBanner: View {
                     .frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("Your plan beside what you did")).fontWeight(.semibold)
-                    Text(model.calendarDenied
-                         ? L("Trace is not allowed to read calendars. Allow it in System Settings, under Privacy & Security.")
-                         : L("Show the events of the calendars on this Mac: iCloud, Google, Outlook and other accounts. Read only; nothing is stored."))
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if model.calendarDenied {
+                        Text(L("Trace is not allowed to read calendars. Allow it in System Settings, under Privacy & Security."))
+                            .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 12)
                 if model.calendarDenied {
@@ -483,7 +474,7 @@ private struct EventDetail: View {
                         }
                     }
                 }
-                Button(L("See in Timeline")) { model.showTimeline(during: item.interval) }.buttonStyle(.trLink)
+                Button(L("See this part of the day")) { model.showTimeline(during: item.interval) }.buttonStyle(.trLink)
             }
         }
         .font(.system(size: 12))
@@ -511,7 +502,6 @@ private struct RecordBlock: View {
     let height: CGFloat
 
     var body: some View {
-        let text = block.tag == nil ? Theme.ink : Color.white
         Button { model.showTimeline(during: DateInterval(start: block.start, end: block.end)) } label: {
             VStack(alignment: .leading, spacing: 1) {
                 if height >= 16 {
@@ -522,15 +512,19 @@ private struct RecordBlock: View {
                 if height >= 32 {
                     Text(block.title)
                         .font(.system(size: 10))
-                        .opacity(0.9)
+                        .foregroundStyle(Theme.muted)
                         .lineLimit(1)
                 }
             }
-            .foregroundStyle(text)
-            .padding(.horizontal, 6)
+            // Ink on a pale tint can be read on any tag colour; the edge
+            // carries the colour itself.
+            .foregroundStyle(Theme.ink)
+            .padding(.leading, 9)
+            .padding(.trailing, 5)
             .padding(.top, height >= 22 ? 3 : 0)
             .frame(width: max(8, width), height: height, alignment: height >= 22 ? .topLeading : .leading)
-            .background(Palette.color(block.tag))
+            .background(Palette.color(block.tag).opacity(0.24))
+            .overlay(alignment: .leading) { Rectangle().fill(Palette.color(block.tag)).frame(width: 4) }
             .clipShape(RoundedRectangle(cornerRadius: min(5, height / 2), style: .continuous))
             .contentShape(Rectangle())
         }
@@ -578,7 +572,7 @@ private struct MonthGrid: View {
                             HStack(spacing: 0) {
                                 ForEach(week, id: \.self) { day in
                                     let interval = CalendarMath.interval(of: day)
-                                    MonthCell(day: day, inMonth: month.contains(day),
+                                    MonthCell(day: day, inMonth: day >= month.start && day < month.end,
                                               entries: entries.filter { $0.end > interval.start && $0.start < interval.end }
                                                   .sorted { ($0.allDay ? 0 : 1, $0.start) < ($1.allDay ? 0 : 1, $1.start) },
                                               total: totals[day], most: most, height: height)
@@ -777,7 +771,7 @@ private struct MiniMonth: View {
         let interval = calendar.dateInterval(of: .month, for: month) ?? DateInterval(start: month, duration: 30 * 86_400)
         let days = CalendarMath.days(in: interval)
         let isCurrent = interval.contains(Date())
-        let grid = Array(repeating: GridItem(.flexible(), spacing: 2), count: 7)
+        let lead = CalendarMath.lead(interval.start)
         VStack(alignment: .leading, spacing: 6) {
             Button { model.showCalendar(day: month, mode: .month) } label: {
                 Text(CalendarMath.monthName(month))
@@ -786,45 +780,46 @@ private struct MiniMonth: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            LazyVGrid(columns: grid, spacing: 2) {
+            HStack(spacing: 2) {
                 ForEach(Array(CalendarMath.weekdays.enumerated()), id: \.offset) { _, name in
                     Text(String(name.suffix(L10n.isChinese ? 1 : name.count).prefix(L10n.isChinese ? 1 : 2)))
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity)
                         .frame(height: 14)
-                        .accessibilityHidden(true)
                 }
-                ForEach(0..<CalendarMath.lead(interval.start), id: \.self) { _ in Color.clear.frame(height: cell - 2) }
-                ForEach(days, id: \.self) { day in cell(day) }
             }
+            .accessibilityHidden(true)
+            .padding(.bottom, -4)
+            CellCanvas(cells: Array(days.indices)) { index, size in
+                let slot = lead + index, width = (size.width - 12) / 7
+                return CGRect(x: CGFloat(slot % 7) * (width + 2), y: CGFloat(slot / 7) * cell, width: width, height: cell - 2)
+            } draw: { context, index, rect in
+                draw(days[index], number: index + 1, in: rect, context)
+            } tip: { index in
+                let tracked = totals[days[index]]?.total ?? 0
+                return tracked >= 60 ? "\(Fmt.day(days[index])) · \(Fmt.duration(tracked))" : Fmt.day(days[index])
+            } action: { model.showCalendar(day: days[$0]) }
+            .frame(height: CGFloat((lead + days.count + 6) / 7) * cell - 2)
         }
     }
 
-    private func cell(_ day: Date) -> some View {
+    private func draw(_ day: Date, number: Int, in rect: CGRect, _ context: GraphicsContext) {
         let tracked = totals[day]?.total ?? 0
         // Raised to a power, so that full days stand apart from half days.
         let level = tracked >= 60 ? pow(min(1, tracked / most), 1.7) : 0
         let isToday = Calendar.current.isDateInToday(day)
-        let strong = level > 0.5
-        return Button { model.showCalendar(day: day) } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(level > 0 ? Theme.brand.opacity(Self.opacity(level)) : Color.clear)
-                Text("\(Calendar.current.component(.day, from: day))")
-                    .font(.system(size: 10, weight: isToday ? .bold : .regular).monospacedDigit())
-                    .foregroundStyle(strong ? Theme.onAccent : Theme.ink)
-                if marked.contains(day) {
-                    Circle().fill(strong ? Theme.onAccent : Theme.ink).frame(width: 3, height: 3).offset(y: cell / 2 - 4)
-                }
-                if isToday {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.ink, lineWidth: 1.5)
-                }
-            }
-            .frame(height: cell - 2)
-            .contentShape(Rectangle())
+        let ink = level > 0.5 ? Theme.onAccent : Theme.ink
+        if level > 0 {
+            context.fill(Path(roundedRect: rect, cornerRadius: 5, style: .continuous), with: .color(Theme.brand.opacity(Self.opacity(level))))
         }
-        .buttonStyle(.plain)
-        .help(tracked >= 60 ? "\(Fmt.day(day)) · \(Fmt.duration(tracked))" : Fmt.day(day))
-        .accessibilityLabel(tracked >= 60 ? "\(Fmt.day(day)), \(Fmt.duration(tracked))" : Fmt.day(day))
+        context.draw(Text("\(number)").font(.system(size: 10, weight: isToday ? .bold : .regular).monospacedDigit()).foregroundStyle(ink),
+                     at: CGPoint(x: rect.midX, y: rect.midY))
+        if marked.contains(day) {
+            context.fill(Path(ellipseIn: CGRect(x: rect.midX - 1.5, y: rect.midY + cell / 2 - 5.5, width: 3, height: 3)), with: .color(ink))
+        }
+        if isToday {
+            context.stroke(Path(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 4.5, style: .continuous), with: .color(Theme.ink), lineWidth: 1.5)
+        }
     }
 }

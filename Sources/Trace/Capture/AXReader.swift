@@ -8,6 +8,8 @@ enum AXReader {
         var title = ""
         var path: String?
         var url: String?
+        /// When the page was last looked for, not taken from the reading before.
+        var foundAt = Date.distantPast
     }
 
     private static let configureTimeout: Void = {
@@ -50,10 +52,17 @@ enum AXReader {
             }
         }
         if isBrowser, info.url == nil {
-            if let previous, previous.url != nil, previous.title == info.title, !info.title.isEmpty {
+            // Two tabs can have the same title, so it is not relied on for long.
+            if let previous, previous.url != nil, previous.title == info.title, !info.title.isEmpty,
+               Date().timeIntervalSince(previous.foundAt) < 10 {
                 info.url = previous.url
+                info.foundAt = previous.foundAt
             } else if let found = webAreaURL(in: window) {
                 info.url = sanitize(found)
+                info.foundAt = Date()
+            } else if let previous, previous.title == info.title {
+                // The page did not answer in time; it is still the same one.
+                info.url = previous.url
             }
         }
         return info

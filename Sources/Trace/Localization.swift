@@ -103,38 +103,81 @@ enum Fmt {
         return count == 1 ? L("1 record") : String(format: L("%d records"), count)
     }
 
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var formatters: [String: DateFormatter] = [:]
+
+    /// Making a formatter takes far longer than using one, and a page asks for
+    /// hundreds of times and dates.
+    private static func formatter(_ format: String, isTemplate: Bool = true) -> DateFormatter {
+        lock.lock(); defer { lock.unlock() }
+        let locale = L10n.locale, key = "\(locale.identifier) \(format)"
+        if let known = formatters[key] { return known }
+        let made = DateFormatter()
+        made.timeZone = .autoupdatingCurrent
+        if isTemplate {
+            made.locale = locale
+            made.setLocalizedDateFormatFromTemplate(format)
+        } else {
+            made.dateFormat = format
+        }
+        formatters[key] = made
+        return made
+    }
+
+    /// To the second below ten minutes, where "1m" would say too little.
+    static func exact(_ seconds: TimeInterval) -> String {
+        guard seconds < 600 else { return duration(seconds) }
+        let whole = max(1, Int(seconds.rounded())), m = whole / 60, s = whole % 60
+        let units = L10n.code == "ru" ? (" мин", " с") : (L10n.isChinese ? ("分", "秒") : ("m", "s"))
+        return m == 0 ? "\(s)\(units.1)" : (s == 0 ? "\(m)\(units.0)" : "\(m)\(units.0) \(s)\(units.1)")
+    }
+
+    static func stretches(_ count: Int) -> String {
+        count == 1 ? L("1 stretch") : String(format: L("%d stretches"), count)
+    }
+
+    /// "1 visit", "5 visits".
+    static func visits(_ count: Int) -> String {
+        if L10n.code == "ru" {
+            switch (count % 100, count % 10) {
+            case (11...14, _): return "\(count) посещений"
+            case (_, 1): return "\(count) посещение"
+            case (_, 2...4): return "\(count) посещения"
+            default: return "\(count) посещений"
+            }
+        }
+        return count == 1 ? L("1 visit") : String(format: L("%d visits"), count)
+    }
+
     static func time(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f.string(from: date)
+        formatter("HH:mm", isTemplate: false).string(from: date)
     }
 
     static func monthDay(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = L10n.locale
-        f.setLocalizedDateFormatFromTemplate("MMMd")
-        return f.string(from: date)
+        formatter("MMMd").string(from: date)
+    }
+
+    /// A day with its year.
+    static func date(_ date: Date) -> String {
+        formatter("yMMMd").string(from: date)
+    }
+
+    /// "12月22日 星期二": the day a page is about.
+    static func dayTitle(_ date: Date) -> String {
+        let sameYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+        return formatter(sameYear ? "MMMMdEEEE" : "yMMMMdEEEE").string(from: date)
     }
 
     static func month(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = L10n.locale
-        f.setLocalizedDateFormatFromTemplate("yMMMM")
-        return f.string(from: date)
+        formatter("yMMMM").string(from: date)
     }
 
     static func year(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = L10n.locale
-        f.setLocalizedDateFormatFromTemplate("y")
-        return f.string(from: date)
+        formatter("y").string(from: date)
     }
 
     static func weekday(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = L10n.locale
-        f.setLocalizedDateFormatFromTemplate("EEE")
-        return f.string(from: date)
+        formatter("EEE").string(from: date)
     }
 
     static var shortMonths: [String] {
@@ -144,17 +187,11 @@ enum Fmt {
     }
 
     static func dateTime(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = L10n.locale
-        f.setLocalizedDateFormatFromTemplate("MMMd HH:mm")
-        return f.string(from: date)
+        formatter("MMMd HH:mm").string(from: date)
     }
 
     static func day(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = L10n.locale
-        f.setLocalizedDateFormatFromTemplate("MMMdEEE")
-        return f.string(from: date)
+        formatter("MMMdEEE").string(from: date)
     }
 }
 

@@ -198,8 +198,6 @@ struct TagSourcesSheet: View {
             }
             SourcePicker(apps: $apps, sites: $sites)
             HStack {
-                Button(L("More kinds of rules")) { dismiss(); model.pane = .rules }.buttonStyle(.trLink)
-                    .help(L("Rules on file paths, window titles and app categories"))
                 Spacer()
                 Button(L("Cancel")) { dismiss() }.buttonStyle(.trBordered)
                 Button(L("Save")) {
@@ -216,7 +214,7 @@ struct TagSourcesSheet: View {
         .font(.system(size: 13))
         .foregroundStyle(Theme.ink)
         .onAppear {
-            let rules = model.rules.filter { $0.tagID == tag.id }
+            let rules = model.rules.filter { $0.tagID == tag.id && $0.conditions.count == 1 }
             apps = Set(rules.filter { $0.field == .app && $0.op == .equals }.map(\.value))
             sites = rules.filter { $0.field == .url && $0.op == .contains }.map(\.value)
         }
