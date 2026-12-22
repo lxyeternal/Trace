@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.0
+
+- **One page for the day**: Overview and Timeline are now one page. The day's total, the time per hour and a ribbon in the colours of your tags are at the top; click a stretch or drag over a part of the ribbon and everything below is about that part. Four views share the page: Summary, Top to bottom, Lanes and Records.
+- **Timeline page**: the 24 hours from top to bottom, and side by side what went on at the same time: the app in front, its pages and files, windows on screen, sound, calls and the calendar. Point at a moment to read all of it; zoom in for short visits. As a list, the day is one line per stay with its times and what ran alongside.
+- **Every visit to a web page** is listed with when it was opened and left and how long it took, with visits and time per site. Files work the same way.
+- **Search all days**: find when a page, file or window was last open, and how much time went into it.
+- **When a tag was done**: click a tag to get its stretches with their times.
+- **Tabs for your Macs** at the top of the pages, with the time on each and the time two were in use at once.
+- **More accurate**: up to two seconds were lost at every change of app, page or window, which added up to minutes on a busy day. Records now follow each other without a gap. Every browser that opens web pages is recognised, not only the well-known ones, and two tabs with the same title are told apart.
+- **Faster with a lot of data**: with almost 300,000 records, most pages and days open two to seven times as fast, and reports no longer hold up the window.
+- **A new menu bar panel**, in the style of the panels of macOS. The icon in the menu bar is the line of the app icon, dimmed while recording is paused.
+- **Icons**: apps that are not on this Mac, and web sites, have a coloured tile with their first letter instead of a blank sheet.
+- **What your time counts as, one click away**: the tags are a row at the top of the day and in the menu bar panel. Click Study and everything counts as Study until you click again; Automatic goes back to the rules. New tags, names, colours and goals are changed in the same row.
+- **Undo**: every change to records, tags, rules, goals, sessions and projects can be undone and redone with Command-Z and Shift-Command-Z.
+- **Correct records**: change the time of a record, split it, merge several, or select many and give them one tag or delete them.
+- **Time away**: write down what you did in a gap. After 10 minutes to 5 hours away Trace asks, in its window and in the menu bar; switch it off under Settings.
+- **Rules**: a rule can have several conditions, shows what it would have matched in the last 30 days, and can be changed after it was made. Trace offers a rule for what you keep tagging by hand. The Rules page can be searched.
+- **Projects** can be renamed, merged, added by hand and given sites.
+- **Plan and reality**: each event of the calendar beside what you did during it.
+- **Weekly goals**, next to daily ones, and optional notifications when a goal is met or a limit is nearly used up.
+- **Shortcuts**: global keys to open Trace and to start or stop a session, and `trace://` addresses for the Shortcuts app and scripts.
+- **Backups**: a weekly copy of the database, and backup and restore of everything as one file.
+- **Check for new versions**: off by default. When on, Trace asks GitHub for the newest version number at launch and sends nothing about you.
+- **Fairer comparisons**: today is compared with yesterday up to the same time, a week or month still running with the same days of the one before, and nothing is compared with a period Trace was not in use for.
+- **Deep work** counts the time actually spent focused, without the short interruptions in between.
+- **Colours**: tag colours were chosen anew so that they differ from the accent colour and are easier to tell apart, also with colour blindness. Text on coloured blocks is easier to read.
+- **Less small print**: explanations that repeated a title are gone or show when the pointer rests on it.
+
 ## 0.4.4
 
 - **A new look**: the controls are black, white and greys, so the colours of your tags are what stands out, and red marks the present moment, as in Calendar. Raised cards are kept for what a page is about; the rest sits on the page with more room, and small text is no longer squeezed.
