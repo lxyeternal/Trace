@@ -108,6 +108,36 @@ public struct Tagger: Sendable {
         manualTag(for: event) != nil || sessionTag(for: event) != nil
     }
 
+    /// What time counts as, and who decided it.
+    public struct Counting: Equatable, Sendable {
+        public enum Source: Sendable { case rules, session, hand }
+        public let tag: Tag?
+        public let source: Source
+        /// What the rules alone make of it.
+        public let automatic: Tag?
+    }
+
+    public func counting(for event: ActivityEvent) -> Counting {
+        let ruled = automatic(for: event).first
+        if let id = event.id, added[id] != nil || removed[id] != nil {
+            return Counting(tag: primary(for: event), source: .hand, automatic: ruled)
+        }
+        if let tag = sessionTag(for: event) { return Counting(tag: tag, source: .session, automatic: ruled) }
+        return Counting(tag: ruled, source: .rules, automatic: ruled)
+    }
+
+    /// What the thing in front counts as from here on. `latest` is the record
+    /// it is written to: a tag put on that by hand stays, a session that has
+    /// ended since does not.
+    public func counting(_ sample: Sample, at now: Date, latest: ActivityEvent?) -> Counting {
+        if let latest, latest.bundleID == sample.bundleID, latest.title == sample.title,
+           latest.path == sample.path, latest.url == sample.url {
+            let known = counting(for: latest)
+            if known.source == .hand { return known }
+        }
+        return counting(for: ActivityEvent(sample: sample, start: now, end: now))
+    }
+
     func hasRule(_ condition: RuleCondition, for tagID: Int64) -> Bool {
         rules.contains { $0.tagID == tagID && $0.conditions == [condition] }
     }

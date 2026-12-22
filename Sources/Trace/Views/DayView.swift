@@ -51,7 +51,7 @@ struct DayView: View {
                 SearchField(text: $model.query, placeholder: L("Search this day"), width: 150, wantsFocus: $model.wantsSearch)
             }
         } content: {
-            if model.isToday { StateBar() }
+            if model.isToday { StateBar(watcher: model.watcher) }
             if model.summary.total == 0 {
                 Card {
                     EmptyState(title: L("No activity recorded"),
@@ -429,6 +429,12 @@ private struct NowCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(L("Now")).font(TypeScale.heading)
                 current
+                if let counting = model.countingNow(in: model.events) {
+                    HStack(spacing: 12) {
+                        Swatch(counting.tag, size: 8, round: true).frame(width: 30)
+                        CountingRow(counting: counting, summary: model.summary)
+                    }
+                }
                 if let next = nextEvent {
                     HStack(spacing: 8) {
                         Circle().fill(next.color.map(Color.init(rgb:)) ?? Theme.muted).frame(width: 8, height: 8).frame(width: 30)

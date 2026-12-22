@@ -5,6 +5,7 @@ import TraceCore
 /// as, one click each. "Automatic" leaves it to the rules.
 struct StateBar: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject var watcher: ActivityWatcher
     @State private var minutes: Int?
     @State private var adding = false
     @State private var editing = false
@@ -12,12 +13,13 @@ struct StateBar: View {
     private let lengths: [Int?] = [nil, 25, 50, 60, 120]
 
     var body: some View {
+        let counting = model.running == nil ? model.countingNow(in: model.events) : nil
         HStack(alignment: .top, spacing: 12) {
             FlowLayout(spacing: 6) {
-                automatic
+                automatic(counting?.automatic)
                 ForEach(model.tags.filter(\.enabled)) { tag in
                     let isOn = model.running?.tagID == tag.id
-                    TagChoice(tag: tag, isOn: isOn) {
+                    TagChoice(tag: tag, isOn: isOn, counts: counting?.tag?.id == tag.id ? counting?.source : nil) {
                         if isOn { model.stopSession() } else { model.startSession(tag, minutes: minutes) }
                     }
                     .help(isOn ? L("Stop Session") : String(format: L("Start %@"), tag.displayName))
@@ -49,10 +51,8 @@ struct StateBar: View {
         }
     }
 
-    private var automatic: some View {
+    private func automatic(_ current: Tag?) -> some View {
         let isOn = model.running == nil
-        // What the rules make of the latest record.
-        let current = isOn && model.isToday ? model.events.last.flatMap { model.tagger.primary(for: $0) } : nil
         return Button { if !isOn { model.stopSession() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: "wand.and.stars").font(.system(size: 11, weight: .semibold))

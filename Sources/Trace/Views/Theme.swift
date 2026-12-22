@@ -251,22 +251,47 @@ struct PeriodSteps: View {
 struct TagChoice: View {
     let tag: Tag
     let isOn: Bool
+    /// Not chosen, but what the thing in front counts as, and by whose word.
+    var counts: Tagger.Counting.Source?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Swatch(tag, size: 8, round: true)
-                Text(tag.displayName).fontWeight(isOn ? .semibold : .regular)
+                if counts == .rules {
+                    Image(systemName: "wand.and.stars").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.color(tag)).frame(width: 8)
+                } else {
+                    Swatch(tag, size: 8, round: true)
+                }
+                Text(tag.displayName).fontWeight(isOn || counts != nil ? .semibold : .regular)
             }
             .padding(.horizontal, 11)
             .frame(height: 28)
             .background(isOn ? Palette.color(tag).opacity(0.16) : Theme.fill, in: Capsule())
-            .overlay(Capsule(style: .circular).strokeBorder(isOn ? Palette.color(tag) : .clear, lineWidth: 1.5))
+            .overlay(Capsule(style: .circular).strokeBorder(isOn || counts != nil ? Palette.color(tag) : .clear, lineWidth: isOn ? 1.5 : 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityValue(counts == nil ? "" : L("Now"))
+    }
+}
+
+/// What the thing in front counts as, and the tag's time today with it.
+struct CountingRow: View {
+    let counting: Tagger.Counting
+    let summary: DaySummary
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(tagName(counting.tag)).lineLimit(1)
+            if counting.source != .rules { Text(L("By hand")).foregroundStyle(.secondary).fixedSize() }
+            Spacer(minLength: 8)
+            Text(String(format: L("Today %@"), Fmt.duration(summary.byTag.first { $0.id == counting.tag?.id ?? 0 }?.seconds ?? 0)))
+                .foregroundStyle(.secondary).fixedSize()
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

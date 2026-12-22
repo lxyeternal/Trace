@@ -702,3 +702,5 @@
 "Pages and files" = "Страницы и файлы";
 "Every moment, side by side" = "Каждый момент целиком";
 "The Timeline page runs through the 24 hours, with apps, web pages, windows, sound and calls side by side. As a list it names every page and file, from when to when." = "Страница «Хронология» показывает 24 часа: приложения, веб-страницы, окна, звук и звонки рядом. В виде списка названы каждая страница и каждый файл, с какого и по какое время.";
+"Today %@" = "Сегодня %@";
+"By hand" = "Вручную";

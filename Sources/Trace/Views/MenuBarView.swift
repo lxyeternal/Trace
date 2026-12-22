@@ -10,6 +10,7 @@ struct MenuBarView: View {
     @State private var height: CGFloat = 0
     @State private var todaySummary = DaySummary()
     @State private var todayBlocks: [Block] = []
+    @State private var todayEvents: [ActivityEvent] = []
 
     private var state: (title: String, color: Color) {
         if watcher.isPaused { return (L("Paused"), Palette.color(3)) }
@@ -41,6 +42,7 @@ struct MenuBarView: View {
     var body: some View {
         let summary = model.isToday ? model.summary : todaySummary
         let blocks = model.isToday ? model.blocks : todayBlocks
+        let counting = model.countingNow(in: model.isToday ? model.events : todayEvents)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -118,6 +120,13 @@ struct MenuBarView: View {
                             Text(Fmt.duration(max(60, Date().timeIntervalSince(since)))).foregroundStyle(.secondary)
                         }
                     }
+                    if let counting {
+                        HStack(spacing: 8) {
+                            Swatch(counting.tag, size: 8, round: true).frame(width: 18)
+                            CountingRow(counting: counting, summary: summary)
+                        }
+                        .frame(minHeight: 20)
+                    }
                 } else {
                     Text(watcher.isPaused ? L("Recording is paused")
                          : watcher.isIdle ? L("Away from the keyboard and mouse")
@@ -146,7 +155,7 @@ struct MenuBarView: View {
             }
 
             separator
-            PanelTags().padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 9)
+            PanelTags(counting: counting).padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 9)
 
             separator
             VStack(spacing: 0) {
@@ -199,6 +208,7 @@ struct MenuBarView: View {
             while !Task.isCancelled, let day = Calendar.current.dateInterval(of: .day, for: Date()) {
                 let events = model.events(in: day)
                 todaySummary = Analyzer.summarize(events, in: day, tagger: model.tagger)
+                todayEvents = events
                 todayBlocks = Analyzer.blocks(events, in: day, tagger: model.tagger)
                 try? await Task.sleep(for: .seconds(10))
             }
@@ -231,12 +241,12 @@ struct MenuBarView: View {
 /// Center: "Automatic" leaves it to the rules.
 private struct PanelTags: View {
     @EnvironmentObject private var model: AppModel
+    let counting: Tagger.Counting?
     @State private var minutes = 0
 
     var body: some View {
         let running = model.running
-        // What the rules make of the latest record.
-        let current = running == nil && model.isToday ? model.events.last.flatMap { model.tagger.primary(for: $0) } : nil
+        let counting = running == nil ? counting : nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(L("Tags")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
@@ -266,13 +276,13 @@ private struct PanelTags: View {
             }
             .frame(height: 22)
             .padding(.horizontal, 4)
-            choice(current.map { L("Automatic") + " · " + $0.displayName } ?? L("Automatic"), symbol: "wand.and.stars",
+            choice(counting?.automatic.map { L("Automatic") + " · " + $0.displayName } ?? L("Automatic"), symbol: "wand.and.stars",
                    color: Theme.accent, isOn: running == nil) { if running != nil { model.stopSession() } }
                 .help(L("Tags follow the rules"))
             EvenRows(spacing: 6, minColumns: 2) {
                 ForEach(model.tags.filter(\.enabled)) { tag in
                     let isOn = running?.tagID == tag.id
-                    choice(tag.displayName, symbol: nil, color: Palette.color(tag), isOn: isOn) {
+                    choice(tag.displayName, symbol: nil, color: Palette.color(tag), isOn: isOn, counts: counting?.tag?.id == tag.id ? counting?.source : nil) {
                         if isOn { model.stopSession() } else { model.startSession(tag, minutes: minutes == 0 ? nil : minutes) }
                     }
                     .help(isOn ? L("Stop Session") : String(format: L("Start %@"), tag.displayName))
@@ -281,7 +291,7 @@ private struct PanelTags: View {
         }
     }
 
-    private func choice(_ title: String, symbol: String?, color: Color, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func choice(_ title: String, symbol: String?, color: Color, isOn: Bool, counts: Tagger.Counting.Source? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
                 ZStack {
@@ -290,15 +300,23 @@ private struct PanelTags: View {
                         Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(isOn ? .white : color)
                     } else if isOn {
                         Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                    } else if counts == .rules {
+                        Image(systemName: "wand.and.stars").font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
                     } else {
                         Circle().fill(color).frame(width: 8, height: 8)
                     }
                 }
                 .frame(width: 20, height: 20)
-                Text(title).fontWeight(isOn ? .semibold : .regular).lineLimit(1)
+                Text(title).fontWeight(isOn || counts != nil ? .semibold : .regular).lineLimit(1)
             }
         }
         .buttonStyle(ChoiceStyle(tint: isOn ? color : nil))
+        .overlay {
+            if counts != nil {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(color, lineWidth: 1).allowsHitTesting(false)
+            }
+        }
+        .accessibilityValue(counts == nil ? "" : L("Now"))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

@@ -504,4 +504,28 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(try store.goals().map(\.period), [.week])
         XCTAssertEqual(try store.projectInfos().count, 1)
     }
+
+    func testWhatIsInFrontCountsByRulesSessionOrHand() throws {
+        let store = try EventStore()
+        let fun = try tag("fun", in: store), games = try tag("games", in: store), study = try tag("study", in: store)
+        let video = Sample(bundleID: "com.apple.Safari", appName: "Safari", title: "Chess", url: "https://www.youtube.com/watch")
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        XCTAssertEqual(try store.tagger().counting(video, at: start, latest: nil), .init(tag: fun, source: .rules, automatic: fun))
+
+        // While a session runs it decides; once it has ended the rules do,
+        // though the latest record still belongs to it.
+        try store.startSession(tagID: games.id!, at: start)
+        try store.insert([ActivityEvent(sample: video, start: start, end: start.addingTimeInterval(600))])
+        let latest = try XCTUnwrap(store.events(from: start, to: start.addingTimeInterval(900)).last)
+        XCTAssertEqual(try store.tagger().counting(video, at: start.addingTimeInterval(600), latest: latest), .init(tag: games, source: .session, automatic: fun))
+        try store.endSession(at: start.addingTimeInterval(610))
+        XCTAssertEqual(try store.tagger().counting(for: latest), .init(tag: games, source: .session, automatic: fun))
+        XCTAssertEqual(try store.tagger().counting(video, at: start.addingTimeInterval(700), latest: latest), .init(tag: fun, source: .rules, automatic: fun))
+
+        // A tag put on the record by hand stays, but only for the same thing.
+        try store.setManualTag(eventID: latest.id!, tagID: study.id!, removed: false)
+        XCTAssertEqual(try store.tagger().counting(video, at: start.addingTimeInterval(700), latest: latest), .init(tag: study, source: .hand, automatic: fun))
+        let other = Sample(bundleID: "com.apple.Chess", appName: "Chess")
+        XCTAssertEqual(try store.tagger().counting(other, at: start.addingTimeInterval(700), latest: latest), .init(tag: games, source: .rules, automatic: games))
+    }
 }

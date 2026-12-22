@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- **See what the time counts as**: the current activity shows its tag and the tag's total for today, in the menu bar panel and on the day page. While tags follow the rules, the tag they arrive at is marked in the row of tags. A tag set by hand or by a session says so.
+- Right after a session ended, Automatic could still name the tag of the session. It names what the rules say.
+
 ## 1.0.0
 
 - **One page for the day**: what was spread over Overview and the old Timeline is on one page. The day's total, the time per hour and a ribbon in the colours of your tags are at the top; click a stretch or drag over a part of the ribbon and everything below is about that part. Four views share the page: Summary, Top to bottom, Lanes and Records.

@@ -48,7 +48,7 @@ It costs nothing, the source is here to read and change, and your records stay o
 
 The day's total, the hours it was made of and one ribbon from morning to evening, in the colours of your tags. Click a stretch or drag over any part of the ribbon, and the whole page is about that part: its apps in order, its tags, its files, how focused it was. Next to it: what is in front right now, the plan from your calendar beside what you did, your goals and the latest activity.
 
-The row of tags at the top is what your time counts as. Leave it on **Automatic**, or click a tag, such as Study, and everything counts towards it until you click again. New tags, names and colours are changed in the same place.
+The row of tags at the top is what your time counts as. Leave it on **Automatic**, and the tag the rules arrive at is marked in the row; or click a tag, such as Study, and everything counts towards it until you click again. New tags, names and colours are changed in the same place.
 
 ![The Day page: total, hours, the ribbon, tags and where the time went](docs/screenshots/overview.png)
 
@@ -132,7 +132,7 @@ Trace keeps a copy of its database every week, and can save everything to one fi
 
 ### Made for the Mac
 
-Native SwiftUI, light and dark appearance, English, Simplified Chinese and Russian (switchable without restarting), and launch at login. The menu bar panel shows today's total, switches what your time counts as with one click, and lists the app in front and what else is going on: a call, sound, windows on screen and apps open out of sight. Closing the window leaves Trace recording in the menu bar.
+Native SwiftUI, light and dark appearance, English, Simplified Chinese and Russian (switchable without restarting), and launch at login. The menu bar panel shows today's total, switches what your time counts as with one click, and lists the app in front with the tag it counts towards, and what else is going on: a call, sound, windows on screen and apps open out of sight. Closing the window leaves Trace recording in the menu bar.
 
 <p align="center">
   <img src="docs/screenshots/menu.png" width="300" alt="The menu bar panel">

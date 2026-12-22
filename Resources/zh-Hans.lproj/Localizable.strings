@@ -734,3 +734,5 @@
 "Pages and files" = "网页和文件";
 "Every moment, side by side" = "每时每刻，并排看清";
 "The Timeline page runs through the 24 hours, with apps, web pages, windows, sound and calls side by side. As a list it names every page and file, from when to when." = "时间线页从上到下是 24 小时，应用、网页、窗口、声音和通话并排显示。切换到列表，每个网页和文件从几点到几点都写得清清楚楚。";
+"Today %@" = "今天 %@";
+"By hand" = "手动";

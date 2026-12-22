@@ -355,13 +355,14 @@ final class AppModel: ObservableObject {
 
         L10n.apply(language)
         if demo, let tags = try? store.tags(), let study = tags.first(where: { $0.key == "study" })?.id,
-           let games = tags.first(where: { $0.key == "games" })?.id {
-            // Two sessions on the demo day: a timed one and an open one.
+           let design = tags.first(where: { $0.key == "design" })?.id {
+            // Two sessions on the demo day: a timed one and an open one, which
+            // makes a design document of what the rules call office work.
             let day = Calendar.current.startOfDay(for: Date())
             _ = try? store.startSession(tagID: study, targetMinutes: 50, at: day.addingTimeInterval(790 * 60))
             _ = try? store.endSession(at: day.addingTimeInterval(840 * 60))
-            _ = try? store.startSession(tagID: games, at: day.addingTimeInterval(1150 * 60))
-            _ = try? store.endSession(at: day.addingTimeInterval(1185 * 60))
+            _ = try? store.startSession(tagID: design, at: day.addingTimeInterval(900 * 60))
+            _ = try? store.endSession(at: day.addingTimeInterval(962 * 60))
         }
         if demo {
             // Always a full day, whatever the clock says, so the demo never looks empty.
@@ -587,6 +588,15 @@ final class AppModel: ObservableObject {
     }
 
     /// From now until stopped (or for `minutes`), everything counts as `tag`.
+    /// What time counts as right now, by what is in front or, while Trace
+    /// itself is, by what came before it. Nothing while nothing is recorded.
+    func countingNow(in events: [ActivityEvent]) -> Tagger.Counting? {
+        guard !watcher.isPaused, !watcher.isIdle else { return nil }
+        let latestEvent = events.last { $0.isLocal && $0.layer == Layer.front.rawValue && !$0.isOffline }
+        guard let sample = watcher.current ?? latestEvent?.sample else { return nil }
+        return tagger.counting(sample, at: latest, latest: latestEvent)
+    }
+
     func startSession(_ tag: Tag, minutes: Int?) {
         guard let id = tag.id else { return }
         dropSlip()

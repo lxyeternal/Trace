@@ -60,6 +60,11 @@ public struct ActivityEvent: Codable, Identifiable, Equatable, Sendable,
         url = sample.url
     }
 
+    /// What was in front during the event.
+    public var sample: Sample {
+        Sample(bundleID: bundleID, appName: appName, category: category, title: title, path: path, url: url)
+    }
+
     /// Written out by hand: a report reads a hundred thousand records, and the
     /// generated decoding takes several times as long.
     public init(row: Row) {
