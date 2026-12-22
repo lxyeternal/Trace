@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-- **One page for the day**: Overview and Timeline are now one page. The day's total, the time per hour and a ribbon in the colours of your tags are at the top; click a stretch or drag over a part of the ribbon and everything below is about that part. Four views share the page: Summary, Top to bottom, Lanes and Records.
+- **One page for the day**: what was spread over Overview and the old Timeline is on one page. The day's total, the time per hour and a ribbon in the colours of your tags are at the top; click a stretch or drag over a part of the ribbon and everything below is about that part. Four views share the page: Summary, Top to bottom, Lanes and Records.
 - **Timeline page**: the 24 hours from top to bottom, and side by side what went on at the same time: the app in front, its pages and files, windows on screen, sound, calls and the calendar. Point at a moment to read all of it; zoom in for short visits. As a list, the day is one line per stay with its times and what ran alongside.
 - **Every visit to a web page** is listed with when it was opened and left and how long it took, with visits and time per site. Files work the same way.
 - **Search all days**: find when a page, file or window was last open, and how much time went into it.
