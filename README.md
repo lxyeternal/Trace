@@ -13,6 +13,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/lxyeternal/Trace/releases/latest"><img src="https://img.shields.io/github/v/release/lxyeternal/Trace?label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-blue" alt="macOS 14+">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/lxyeternal/Trace?label=license" alt="GPL-3.0"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/lxyeternal/Trace/releases/latest">Download</a> ·
   <a href="#features">Features</a> ·
   <a href="#privacy">Privacy</a> ·
@@ -21,13 +27,20 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-![A tour of Trace: the day, its timeline, lanes and records, calendar, focus and reports](docs/tour.gif)
+![A tour of Trace: the day, the timeline, web visits, lanes and records, calendar, focus and reports](docs/tour.gif)
 
-Trace sits in the menu bar and records which app, window, file and web page is in front of you, and for how long. There are no timers to start and nothing to fill in. At the end of the day it shows where the time went, down to the single file or page, and anything it got wrong can be put right.
+Trace sits in the menu bar and records which app, window, file and web page is in front of you, and for how long. There are no timers to start and nothing to fill in. Afterwards you can ask it:
 
-## Why Trace
+| Question | Where to look |
+|---|---|
+| Where did my day go? | **My Day**: the total, the hours and a ribbon in the colours of your tags |
+| What was I doing at 14:32, and what else was running? | **Timeline**: 24 hours, everything side by side |
+| When did I read that page, and for how long? | **Timeline › List › Web pages**, or search all days |
+| When did I study today? | **My Day**: click the tag under the ribbon |
+| Did I do what I had planned? | **Calendar**: the plan beside what happened |
+| Is it more or less than last week? | **Reports** by week, month and year |
 
-[Timing](https://timingapp.com) set the standard for automatic time tracking on the Mac, and it is a paid app. Trace is a free, open-source alternative: it records your day in the same hands-off way, it costs nothing, the source is here to read and change, and your records never leave your Mac unless you turn on sync yourself.
+It costs nothing, the source is here to read and change, and your records stay on your Mac unless you turn on sync. If you know [Timing](https://timingapp.com): Trace records your day in the same hands-off way, as free and open-source software.
 
 ## Features
 
@@ -39,11 +52,11 @@ The row of tags at the top is what your time counts as. Leave it on **Automatic*
 
 ![The Day page: total, hours, the ribbon, tags and where the time went](docs/screenshots/overview.png)
 
-**Where the time went** opens level by level, by tag, app, document and site, or project. Switch to **Top to bottom** to see the day's stretches beside it. Click a tag, and a card lists when it was done: each stretch from when to when, in which apps, and for how long.
+Click a tag under the ribbon, and a card lists when it was done: each stretch from when to when, in which apps, and for how long. **Where the time went** opens level by level, by tag, app, document and site, or project. The same page can also be read **Top to bottom**, in **Lanes** and as **Records**.
 
 ### Timeline: every moment, side by side
 
-The **Timeline** page runs through the 24 hours from top to bottom. Its columns show what went on at the same time: the app in front, the pages and files in it, the windows on screen, sound, calls and your calendar. Point anywhere to read everything about that moment; zoom in until a visit of a minute has room for its name.
+The **Timeline** page runs through the 24 hours from top to bottom. Its columns show what went on at the same time: the app in front, the pages and files in it, the windows on screen, sound, calls and your calendar. Point anywhere to read everything about that moment, and click an app or a page for its details. Short visits are thin lines at first; zoom in and they have room for their names.
 
 ![The 24 hours from top to bottom, with apps, pages, windows, sound, calls and calendar side by side](docs/screenshots/timeline.png)
 
@@ -51,7 +64,7 @@ The **Timeline** page runs through the 24 hours from top to bottom. Its columns 
 
 ![Every visit to a web page, with its times](docs/screenshots/visits.png)
 
-With more than one Mac, tabs at the top show all of them or one, and each Mac has its own column.
+With more than one Mac, each has its own column.
 
 ### The day in lanes
 
@@ -59,21 +72,15 @@ One lane per tag or app, with sound and calls underneath, so you can see what ha
 
 ![The day as parallel lanes, with sound, calls and every open app below](docs/screenshots/lanes.png)
 
-### Time away from the Mac
-
-A meeting, a book, a walk: gaps in the day are dashed on the ribbon, and a click writes down what they were. When you come back after 10 minutes or more, Trace asks what you did, in its window and in the menu bar, with the usual answers one click away.
-
-### Projects, found for you
-
-Trace works out which project each file belongs to from the folder it is in (a git repository, a Swift package, an Obsidian vault, or simply the folder inside Documents), so you can see time per project without setting anything up. Rename a project, merge two that belong together, or give one the sites that belong to it, such as its repository.
-
-![Time grouped by project](docs/screenshots/projects.png)
-
 ### Every record, and every mistake put right
 
 Switch to **Records** to read the day stay by stay. A brief glance at another app does not split a session. Select a record to see its file path or URL, how often you came back to it, and its tags. Correct its time, split it in two, merge several, give them all another tag or delete them. Every change can be undone with Command-Z.
 
 ![Records grouped into sessions, with an inspector for the selected record](docs/screenshots/records.png)
+
+### Time away from the Mac
+
+A meeting, a book, a walk: gaps in the day are dashed on the ribbon, and a click writes down what they were. When you come back after 10 minutes or more, Trace asks what you did, in its window and in the menu bar, with the usual answers one click away.
 
 ### Tags that apply themselves
 
@@ -82,6 +89,12 @@ Eight built-in tags (Development, Office, Study, Communication, Entertainment, G
 | Tags | Rules |
 |---|---|
 | ![Preset and custom tags](docs/screenshots/tags.png) | ![Rules and untagged activity](docs/screenshots/rules.png) |
+
+### Projects, found for you
+
+Trace works out which project each file belongs to from the folder it is in (a git repository, a Swift package, an Obsidian vault, or simply the folder inside Documents), so you can see time per project without setting anything up. Rename a project, merge two that belong together, or give one the sites that belong to it, such as its repository.
+
+![Time grouped by project](docs/screenshots/projects.png)
 
 ### Focus, goals and sessions
 
@@ -101,21 +114,21 @@ A week, a month or a year at a glance: a short review in plain sentences of what
 
 ![A year with one square per day](docs/screenshots/year.png)
 
-### Several Macs, one picture
-
-Sync is optional and off by default. Turn on **Sync with iCloud** in Settings and Trace keeps its records in a `Trace` folder in iCloud Drive: there is nothing to set up, and every Mac signed in to the same iCloud account that turns it on joins in. Each Mac writes its own records and reads the others'. Any other synced folder (Dropbox, a network drive) works too. Tags and rules are shared, and you can look at all Macs together or one at a time. The files are plain text, so the folder doubles as a backup.
-
-### Backups, shortcuts and scripts
-
-Trace keeps a copy of its database every week, and can save everything to one file and restore it. Global keyboard shortcuts open Trace or start and stop a session from any app. The Shortcuts app and scripts can do the same by opening an address: `trace://start?tag=Study&minutes=25`, `trace://stop`, `trace://log`, `trace://open/reports`.
-
 ### Your calendar beside your day
 
-Turn on **Show my calendar** and the **Calendar** page puts the plan beside what happened. By day, the 24 hours run from top to bottom: your events on the left, the recorded time on the right, in the colors of your tags. Week, month and year views show the same from further away, and a click on an event tells how the time during it was actually spent. The same events sit as lanes above the day in lanes, so a meeting lines up with what was in front during it.
+Turn on **Show my calendar** and the **Calendar** page puts the plan beside what happened. By day, the 24 hours run from top to bottom: your events on the left, the recorded time on the right, in the colours of your tags. Week, month and year views show the same from further away, and a click on an event tells how the time during it was actually spent. The same events sit as lanes above the day in lanes, so a meeting lines up with what was in front during it.
 
 ![The Calendar page by day: the plan on the left, what happened on the right](docs/screenshots/calendar.png)
 
 Trace reads the calendars already set up on your Mac, so iCloud, Google, Outlook or Exchange all work once the account is added in System Settings › Internet Accounts, and changes show up by themselves. You add and edit events in the Calendar app as before; Trace only reads.
+
+### Several Macs, one picture
+
+Sync is optional and off by default. Turn on **Sync with iCloud** in Settings and Trace keeps its records in a `Trace` folder in iCloud Drive: there is nothing to set up, and every Mac signed in to the same iCloud account that turns it on joins in. Each Mac writes its own records and reads the others'. Any other synced folder (Dropbox, a network drive) works too. Tags and rules are shared. Tabs at the top of the pages show all Macs or one of them, with the time on each. The files are plain text, so the folder doubles as a backup.
+
+### Backups, shortcuts and scripts
+
+Trace keeps a copy of its database every week, and can save everything to one file and restore it. Global keyboard shortcuts open Trace or start and stop a session from any app. The Shortcuts app and scripts can do the same by opening an address: `trace://start?tag=Study&minutes=25`, `trace://stop`, `trace://log`, `trace://open/reports`.
 
 ### Made for the Mac
 
@@ -149,6 +162,24 @@ Requires macOS 14 or later, on Apple silicon or Intel.
 3. Start Trace. It asks for **Accessibility** access (System Settings › Privacy & Security › Accessibility); without it Trace still records which app is in front, but not window titles, file paths or URLs.
 
 Releases are signed with a Developer ID certificate and notarized by Apple, so they open without a security warning.
+
+### Updating
+
+Replace Trace in Applications with the new version; records, tags, rules and permissions are kept. Version 1.0 changes how records are stored and saves a copy of the old database first, in `~/Library/Application Support/Trace/Backups/before-1.0.sqlite`.
+
+## Keyboard shortcuts
+
+| Keys | What they do |
+|---|---|
+| ⌘1 to ⌘7 | My Day, Timeline, Calendar, Focus, Reports, Tags, Rules |
+| ⌘[ and ⌘] | The day before and after; on the Calendar page a day, week, month or year |
+| ⌘T | Today |
+| ⌘F | Search |
+| ⌘Z and ⇧⌘Z | Undo and redo |
+| ⇧⌘L | Write down time away |
+| ⌃⌘S | Hide or show the sidebar |
+
+Keys that open Trace or start and stop a session from any other app can be set in Settings.
 
 ## Command line
 
@@ -249,12 +280,12 @@ Copy `Resources/zh-Hans.lproj` to `Resources/<code>.lproj`, translate the right-
 - Sound and calls are recognised by which app uses the speakers or the microphone. An app that keeps the microphone open without a call, such as a dictation tool, shows up as a call; exclude it in Settings.
 - Private browsing windows are not detected and are recorded like any other window. Exclude the browser or turn off web addresses if that matters to you.
 - Page addresses depend on what each browser exposes to the Accessibility API. Safari and Chromium-based browsers (Chrome, Edge, Arc, Brave) are covered; others may only report the window title.
-
+- Web pages are recorded while they are the page in front. Tabs open in the background are not visits. Trace does not fetch icons from the web, so sites are shown with their first letter instead of their own icon.
 - With sync on, time is not de-duplicated across Macs: if two Macs are in use at the same moment (for example over remote desktop), both count, and their sessions are shown side by side. Tags added by hand to a single record stay on the Mac where they were added.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `swift test` before opening a pull request, and keep new interface text in both `en` and `zh-Hans`.
+Issues and pull requests are welcome. Please run `swift test` before opening a pull request, and translate new interface text into Simplified Chinese and Russian (`Resources/zh-Hans.lproj` and `Resources/ru.lproj`) as far as you can.
 
 ## License
 
