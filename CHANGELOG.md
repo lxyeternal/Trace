@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- **Longer weekly goals**: a goal for the week can be up to 112 hours. It stopped at 16, the limit for a day. By ichmowgli (#5).
+
 ## 1.0.1
 
 - **See what the time counts as**: the current activity shows its tag and the tag's total for today, in the menu bar panel and on the day page. While tags follow the rules, the tag they arrive at is marked in the row of tags. A tag set by hand or by a session says so.
