@@ -178,8 +178,9 @@ struct GoalEditor: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            DurationWheels(minutes: $minutes)
+            DurationWheels(minutes: $minutes, maxHours: period == .week ? 7 * 16 : 16)
                 .padding(.vertical, 2)
+                .onChange(of: period) { if period == .day { minutes = min(minutes, 16 * 60) } }
             HStack {
                 if existing != nil {
                     Button(L("Remove goal"), role: .destructive) {
